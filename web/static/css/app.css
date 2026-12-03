@@ -3880,3 +3880,9 @@ html.cargando-datos .carga-datos {
 .wa-ventana form {
     align-self: flex-start;
 }
+
+/* Calendario: un evento de varios días, en los días en que continúa */
+.calendar-chip.is-continua {
+    opacity: 0.8;
+    border-left-style: dashed;
+}

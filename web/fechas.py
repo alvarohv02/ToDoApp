@@ -343,9 +343,15 @@ def extraer_horario(texto):
         franja = m.group('franja') or m.group('franja2')
         inicio = _ajustar_hora(int(m.group(1)), int(m.group(2) or 0), franja)
         fin = _ajustar_hora(int(m.group(3)), int(m.group(4) or 0), franja)
-        # "de 11 a 1" -> la 1 es por la tarde; "de 9 a 2" igual
-        if inicio and fin and fin <= inicio and int(m.group(3)) < 12 and franja is None:
-            fin = f'{int(fin[:2]) + 12:02d}{fin[2:]}' if int(fin[:2]) + 12 <= 23 else fin
+        h_fin = int(m.group(3))
+        if inicio and fin and fin <= inicio and h_fin < 12 and franja is None:
+            por_la_tarde = f'{int(fin[:2]) + 12:02d}{fin[2:]}' if int(fin[:2]) + 12 <= 23 else fin
+            if por_la_tarde > inicio:
+                fin = por_la_tarde  # "de 11 a 1", "de 9 a 2": la 1 y las 2 son por la tarde
+            elif inicio >= '12:00':
+                # "de 22 a 2", "de 23 a 1": termina de madrugada, al día siguiente (la hora tal cual se dijo,
+                # aunque sea antes que la de inicio)
+                return inicio, f'{h_fin:02d}:{int(m.group(4) or 0):02d}', _limpiar(texto, m.start(), m.end())
         if inicio and fin and fin > inicio:
             return inicio, fin, _limpiar(texto, m.start(), m.end())
 

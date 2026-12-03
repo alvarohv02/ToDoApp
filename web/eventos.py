@@ -10,6 +10,11 @@ REPETICIONES = {'': 'No se repite', 'diaria': 'Cada día', 'semanal': 'Cada sema
 # Las que pueden tener fecha de fin y partirse en "este y los siguientes" (los cumpleaños no)
 CON_FIN = ('diaria', 'semanal', 'mensual')
 EMOJI_CATEGORIA = {'Clase': '📚', 'Cumpleaños': '🎂', 'Reunión': '👥', 'Examen': '📝', 'Otro': '📌'}
+# Lo que puede durar como mucho un evento (en días) según cada cuánto se repite: si durase más, se
+# montaría sobre su siguiente repetición
+DURACION_MAXIMA = {'': 366, 'diaria': 1, 'semanal': 7, 'mensual': 28, 'anual': 365}
+NOMBRE_REPETICION = {'diaria': 'cada día', 'semanal': 'cada semana', 'mensual': 'cada mes', 'anual': 'cada año'}
+DIAS_CORTOS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
 
 
 def _hora(valor, campo):
@@ -44,12 +49,20 @@ def validar(datos, existente=None):
     hora_fin = _hora(datos.get('hora_fin'), 'Hora de fin')
     if hora_fin and not hora_inicio:
         raise DatosNoValidos('Si pones hora de fin, pon también la de inicio')
-    if hora_fin and hora_fin <= hora_inicio:
-        raise DatosNoValidos('La hora de fin debe ser posterior a la de inicio')
 
     repeticion = datos.get('repeticion') or ''
     if repeticion not in REPETICIONES:
         raise DatosNoValidos('Repetición no válida')
+
+    fecha_fin = _fecha_fin(datos, fecha, existente)
+    if fecha_fin is None and hora_fin and hora_fin <= hora_inicio:
+        if hora_fin == hora_inicio:
+            raise DatosNoValidos('La hora de fin tiene que ser distinta de la de inicio')
+        fecha_fin = fecha + timedelta(days=1)  # "de 23:00 a 01:00": termina al día siguiente
+    if fecha_fin is not None:
+        if hora_inicio and not hora_fin:
+            raise DatosNoValidos(f'Pon la hora a la que termina el {fecha_corta(fecha_fin)}')
+        _comprobar_duracion(fecha, hora_inicio, fecha_fin, hora_fin, repeticion)
 
     hasta = (datos.get('hasta') or '') if repeticion in CON_FIN else ''
     if hasta:
@@ -61,12 +74,62 @@ def validar(datos, existente=None):
             raise DatosNoValidos('La fecha de fin de la repetición es anterior al inicio')
 
     resultado = {'titulo': titulo, 'categoria': categoria, 'fecha': fecha.isoformat(), 'hora_inicio': hora_inicio,
-                 'hora_fin': hora_fin, 'repeticion': repeticion, 'hasta': hasta}
+                 'hora_fin': hora_fin, 'repeticion': repeticion, 'hasta': hasta,
+                 'fecha_fin': fecha_fin.isoformat() if fecha_fin else ''}
     if 'grupo_id' in datos:
         resultado['grupo_id'] = db.comprobar_grupo('eventos', datos.get('grupo_id'), existente)
     elif existente is not None:
         resultado['grupo_id'] = existente.get('grupo_id')  # las partes de una serie siguen en su grupo
     return resultado
+
+
+def fecha_corta(dia):
+    """date -> 'dom 30/11'."""
+    return f'{DIAS_CORTOS[dia.weekday()]} {dia:%d/%m}'
+
+
+def dias_que_dura(evento):
+    """Cuántos días después de empezar termina (0: el mismo día)."""
+    if not evento.get('fecha_fin'):
+        return 0
+    return max(0, (date.fromisoformat(evento['fecha_fin']) - date.fromisoformat(evento['fecha'])).days)
+
+
+def _fecha_fin(datos, fecha, existente):
+    """La fecha de fin pedida (date), o None si termina el mismo día en que empieza.
+
+    Si se mueve un evento de varios días sin decir dónde termina, sigue durando lo mismo.
+    """
+    texto = (datos.get('fecha_fin') or '').strip()
+    if existente is not None and existente.get('fecha_fin') and texto == existente['fecha_fin'] \
+            and fecha.isoformat() != existente['fecha']:
+        texto = (fecha + timedelta(days=dias_que_dura(existente))).isoformat()
+    if not texto:
+        return None
+    try:
+        fin = date.fromisoformat(texto)
+    except ValueError as error:
+        raise DatosNoValidos('Fecha de fin no válida') from error
+    if fin < fecha:
+        raise DatosNoValidos('El evento no puede terminar antes de empezar')
+    return fin if fin > fecha else None
+
+
+def _comprobar_duracion(fecha, hora_inicio, fecha_fin, hora_fin, repeticion):
+    if hora_inicio:
+        inicio = datetime.combine(fecha, datetime.strptime(hora_inicio, '%H:%M').time())
+        fin = datetime.combine(fecha_fin, datetime.strptime(hora_fin, '%H:%M').time())
+        if fin <= inicio:
+            raise DatosNoValidos('El evento tiene que terminar después de empezar')
+        dura = (fin - inicio).total_seconds() / 86400
+    else:
+        dura = (fecha_fin - fecha).days + 1  # de todo el día: cuenta el último también
+    maximo = DURACION_MAXIMA[repeticion]
+    if repeticion and dura > maximo or (repeticion == 'diaria' and not hora_inicio):
+        raise DatosNoValidos(f'Un evento que se repite {NOMBRE_REPETICION[repeticion]} no puede durar tanto: '
+                             'se montaría sobre su siguiente repetición')
+    if not repeticion and dura > maximo:
+        raise DatosNoValidos('Un evento puede durar como mucho un año')
 
 
 def _mismo_dia_en(anio, fecha):
@@ -127,20 +190,31 @@ def _fechas(evento, desde, hasta):
 def en_rango(desde, hasta):
     """Ocurrencias de todos los eventos entre dos fechas (incluidas), ordenadas por fecha y hora.
 
-    Cada ocurrencia es el evento con 'fecha' = el día concreto y 'fecha_inicio' = la fecha original.
+    Cada ocurrencia es el evento con 'fecha' = el día en que empieza esa vez, 'fecha_fin' = el día en que
+    termina (vacío si es el mismo), 'dias' = cuántos días después termina y 'fecha_inicio' = la fecha original.
     """
     ocurrencias = []
     excepciones = db.excepciones_por_evento()
     for evento in db.listar_eventos():
         quitados = excepciones.get(evento['id'], set())
-        for dia in _fechas(evento, desde, hasta):
+        dura = dias_que_dura(evento)
+        # Uno de varios días que empezó antes de 'desde' también está en el rango mientras dure
+        for dia in _fechas(evento, desde - timedelta(days=dura), hasta):
             if dia.isoformat() not in quitados:
-                ocurrencias.append(dict(evento, fecha=dia.isoformat(), fecha_inicio=evento['fecha']))
+                fin = (dia + timedelta(days=dura)).isoformat() if dura else ''
+                ocurrencias.append(dict(evento, fecha=dia.isoformat(), fecha_inicio=evento['fecha'], fecha_fin=fin,
+                                        dias=dura))
     # Los de todo el día (sin hora) van primero en su día
     return sorted(ocurrencias, key=lambda e: (e['fecha'], e['hora_inicio'], e['titulo']))
 
 
 def horario(evento):
+    """'09:00–11:00', '23:00 → dom 30/11 01:00' (si termina otro día), 'hasta el dom 30/11' (de varios días enteros)."""
+    if evento.get('fecha_fin'):
+        fin = fecha_corta(date.fromisoformat(evento['fecha_fin']))
+        if evento['hora_inicio']:
+            return f'{evento["hora_inicio"]} → {fin} {evento["hora_fin"]}'
+        return f'hasta el {fin}'
     if evento['hora_inicio'] and evento['hora_fin']:
         return f'{evento["hora_inicio"]}–{evento["hora_fin"]}'
     return evento['hora_inicio']

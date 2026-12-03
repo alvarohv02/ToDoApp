@@ -123,6 +123,9 @@ def init_db():
             connection.execute('ALTER TABLE eventos ADD COLUMN usuario_id INTEGER')
         if 'grupo_id' not in columnas:
             connection.execute('ALTER TABLE eventos ADD COLUMN grupo_id INTEGER')
+        # Día en que termina un evento de varios días ("sábado 23:00 → domingo 01:00"); vacío: el mismo día
+        if 'fecha_fin' not in columnas:
+            connection.execute("ALTER TABLE eventos ADD COLUMN fecha_fin TEXT NOT NULL DEFAULT ''")
         columnas = {fila['name'] for fila in connection.execute('PRAGMA table_info(recordatorios)')}
         if 'grupo_id' not in columnas:
             connection.execute('ALTER TABLE recordatorios ADD COLUMN grupo_id INTEGER')
@@ -1117,7 +1120,7 @@ def editar_recordatorio(recordatorio_id, texto, cuando, destino=None, grupo_id=_
 
 # --- Eventos ----------------------------------------------------------------------
 
-CAMPOS_EVENTO = ('titulo', 'categoria', 'fecha', 'hora_inicio', 'hora_fin', 'repeticion', 'hasta')
+CAMPOS_EVENTO = ('titulo', 'categoria', 'fecha', 'hora_inicio', 'hora_fin', 'repeticion', 'hasta', 'fecha_fin')
 
 
 def _filtro_dueno(tipo):
@@ -1164,7 +1167,7 @@ def guardar_evento(datos, evento_id=None):
     Con 'grupo_id' en los datos también cambia el grupo; sin él, lo deja como estaba (o sin grupo, si es nuevo).
     """
     campos = CAMPOS_EVENTO + (('grupo_id',) if 'grupo_id' in datos else ())
-    valores = tuple(datos[campo] for campo in campos)
+    valores = tuple(datos.get(campo, '') if campo == 'fecha_fin' else datos[campo] for campo in campos)
     if evento_id is not None:
         _anotar_estado('eventos', evento_id)
     condicion, parametros = _filtro_dueno('eventos')

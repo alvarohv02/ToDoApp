@@ -727,11 +727,17 @@ SEMANAS_A_REVISAR = 8
 MAX_SOLAPES = 5
 
 
+def _minuto_absoluto(fecha, hora):
+    """Minutos desde el año 1: sirve para comparar momentos de días distintos."""
+    return date.fromisoformat(fecha).toordinal() * 24 * 60 + _minutos(hora)
+
+
 def _tramo(evento):
-    """(inicio, fin) en minutos del día de un evento con hora; sin hora de fin se cuenta 1 hora."""
-    inicio = int(evento['hora_inicio'][:2]) * 60 + int(evento['hora_inicio'][3:5])
+    """(inicio, fin) en minutos absolutos de un evento con hora (también si termina otro día);
+    sin hora de fin se cuenta 1 hora."""
+    inicio = _minuto_absoluto(evento['fecha'], evento['hora_inicio'])
     if evento['hora_fin']:
-        fin = int(evento['hora_fin'][:2]) * 60 + int(evento['hora_fin'][3:5])
+        fin = _minuto_absoluto(evento.get('fecha_fin') or evento['fecha'], evento['hora_fin'])
     else:
         fin = inicio + 60
     return inicio, max(fin, inicio + 1)
@@ -766,7 +772,7 @@ def _solapes_eventos(nuevos, hoy):
         a_inicio, a_fin = _tramo(mia)
         for otra in otras:
             clave = (otra['id'], otra['fecha'])
-            if otra['fecha'] != mia['fecha'] or clave in vistos:
+            if clave in vistos:
                 continue
             b_inicio, b_fin = _tramo(otra)
             if a_inicio < b_fin and b_inicio < a_fin:
@@ -795,7 +801,7 @@ def _aviso_solapes(choques, hoy):
 
 def _aviso_solapes_recordatorio(telefono, cuando, hoy):
     """Al crear un aviso: eventos en marcha a esa hora y otros avisos a la misma hora."""
-    minuto = cuando.hour * 60 + cuando.minute
+    minuto = _minuto_absoluto(cuando.date().isoformat(), f'{cuando:%H:%M}')
     en_marcha = [o for o in eventos.en_rango(cuando.date(), cuando.date())
                  if o['hora_inicio'] and _tramo(o)[0] <= minuto < _tramo(o)[1]]
     misma_hora = [r for r in db.recordatorios_pendientes(_destinos(telefono))
@@ -979,12 +985,16 @@ def _editar_evento(evento, cambios, alcance, dia, hoy):
     if alcance == 'serie' and evento['repeticion'] == 'anual' and cambios.get('fecha'):
         datos['fecha'] = evento['fecha'][:4] + cambios['fecha'][4:]  # el cumple cambia de día, no de año de inicio
     if cambios.get('hora_inicio'):
-        fin = cambios.get('hora_fin', '')
+        fin, fecha_fin = cambios.get('hora_fin', ''), ''
         if not fin and evento['hora_inicio'] and evento['hora_fin']:
-            # Solo la hora de empiezo: se mantiene lo que duraba
-            final = _minutos(cambios['hora_inicio']) + _minutos(evento['hora_fin']) - _minutos(evento['hora_inicio'])
-            fin = f'{final // 60:02d}:{final % 60:02d}' if final < 24 * 60 else ''
-        datos.update(hora_inicio=cambios['hora_inicio'], hora_fin=fin)
+            # Solo la hora de empiezo: se mantiene lo que duraba (aunque así acabe al día siguiente)
+            dura = _tramo(evento)[1] - _tramo(evento)[0]
+            nuevo_fin = datetime.combine(date.fromisoformat(datos['fecha']),
+                                         datetime.strptime(cambios['hora_inicio'], '%H:%M').time()) + timedelta(minutes=dura)
+            fin = f'{nuevo_fin:%H:%M}'
+            if nuevo_fin.date().isoformat() != datos['fecha']:
+                fecha_fin = nuevo_fin.date().isoformat()
+        datos.update(hora_inicio=cambios['hora_inicio'], hora_fin=fin, fecha_fin=fecha_fin)
     try:
         nuevo_id = eventos.modificar(evento, datos, alcance, dia)
     except ValueError as error:

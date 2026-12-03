@@ -144,7 +144,8 @@ def _firma(datos):
 
 
 def firma_evento(evento):
-    campos = {k: evento[k] for k in db.CAMPOS_EVENTO}
+    # Sin fecha de fin (un evento de un solo día) la firma es la de antes: así no se vuelven a subir todos
+    campos = {k: evento[k] for k in db.CAMPOS_EVENTO if k != 'fecha_fin' or evento.get('fecha_fin')}
     return _firma({**campos, 'excepciones': sorted(db.excepciones_de(evento['id']))})
 
 
@@ -157,11 +158,12 @@ def _sumar_minutos(fecha, hora, minutos):
     return min(momento, datetime.fromisoformat(f'{fecha}T23:59'))
 
 
-def _inicio_fin(fecha, hora_inicio, hora_fin, minutos_por_defecto):
+def _inicio_fin(fecha, hora_inicio, hora_fin, minutos_por_defecto, fecha_fin=''):
     if not hora_inicio:
-        siguiente = (date.fromisoformat(fecha) + timedelta(days=1)).isoformat()
+        # En Google el final de un evento de todo el día es el día siguiente al último
+        siguiente = (date.fromisoformat(fecha_fin or fecha) + timedelta(days=1)).isoformat()
         return {'date': fecha}, {'date': siguiente}
-    fin = f'{fecha}T{hora_fin}:00' if hora_fin else \
+    fin = f'{fecha_fin or fecha}T{hora_fin}:00' if hora_fin else \
         _sumar_minutos(fecha, hora_inicio, minutos_por_defecto).strftime('%Y-%m-%dT%H:%M:00')
     return {'dateTime': f'{fecha}T{hora_inicio}:00', 'timeZone': ZONA}, {'dateTime': fin, 'timeZone': ZONA}
 
@@ -178,7 +180,7 @@ def _fechas_con_instancia_propia(google_id):
 
 
 def cuerpo_evento(evento, google_id=None):
-    inicio, fin = _inicio_fin(evento['fecha'], evento['hora_inicio'], evento['hora_fin'], 60)
+    inicio, fin = _inicio_fin(evento['fecha'], evento['hora_inicio'], evento['hora_fin'], 60, evento.get('fecha_fin', ''))
     cuerpo = {
         'summary': evento['titulo'],
         'description': f'{eventos.EMOJI_CATEGORIA.get(evento["categoria"], "📌")} {evento["categoria"]} · creado en Mi Notion',
@@ -261,10 +263,14 @@ def leer_evento_google(item, categoria_calendario=None):
     """Evento de Google -> datos de un evento de la app. Devuelve (datos, excepciones) o (None, None) si no se admite."""
     fecha, hora_inicio = _local(item['start'])
     fecha_fin, hora_fin = _local(item['end'])
-    if not hora_inicio or fecha_fin != fecha:
-        hora_fin = ''
+    if not hora_inicio:
+        # Todo el día: en Google el final es el día siguiente al último
+        ultimo = date.fromisoformat(fecha_fin) - timedelta(days=1) if fecha_fin else date.fromisoformat(fecha)
+        fecha_fin, hora_fin = (ultimo.isoformat() if ultimo > date.fromisoformat(fecha) else ''), ''
+    elif fecha_fin == fecha:
+        fecha_fin = ''
     datos = {'titulo': (item.get('summary') or '(sin título)').strip(), 'fecha': fecha, 'hora_inicio': hora_inicio,
-             'hora_fin': hora_fin, 'repeticion': '', 'hasta': ''}
+             'hora_fin': hora_fin, 'repeticion': '', 'hasta': '', 'fecha_fin': fecha_fin}
     excepciones = set()
     for linea in item.get('recurrence', []):
         if linea.startswith('RRULE:'):

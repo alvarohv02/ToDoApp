@@ -242,7 +242,26 @@ function claveFecha(fecha) {
   return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
 }
 
+const DIAS_CORTOS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+
+// "2026-12-06" -> "dom 06/12"
+function fechaCorta(clave) {
+  const [anio, mes, dia] = clave.split('-').map(Number);
+  return `${DIAS_CORTOS[new Date(anio, mes - 1, dia).getDay()]} ${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}`;
+}
+
+// "2026-12-05" + 2 días -> "2026-12-07" (no confundir con sumarDias, que trabaja con Date)
+function sumarDiasClave(clave, dias) {
+  const [anio, mes, dia] = clave.split('-').map(Number);
+  return claveFecha(new Date(anio, mes - 1, dia + dias));
+}
+
 function horarioEvento(evento) {
+  if (evento.fecha_fin) {  // termina otro día
+    return evento.hora_inicio
+      ? `${evento.hora_inicio} → ${fechaCorta(evento.fecha_fin)} ${evento.hora_fin}`
+      : `Todo el día, hasta el ${fechaCorta(evento.fecha_fin)}`;
+  }
   if (evento.hora_inicio && evento.hora_fin) {
     return `${evento.hora_inicio}–${evento.hora_fin}`;
   }
@@ -261,15 +280,18 @@ async function cargarEventos(desde, hasta) {
 // Las que pueden tener fecha de fin y partirse en "este y los siguientes" (los cumpleaños no)
 const REPETICIONES_CON_FIN = ['diaria', 'semanal', 'mensual'];
 
-function crearEtiquetaEvento(evento, alPulsar) {
+function crearEtiquetaEvento(evento, alPulsar, dia = evento.fecha) {
+  const continua = dia !== evento.fecha;
+  const ultimo = dia === evento.fecha_fin;
+  const hora = !continua ? evento.hora_inicio : (ultimo && evento.hora_fin ? `↪ ${evento.hora_fin}` : '↪');
   const repeticion = {
     diaria: 'Se repite cada día', semanal: 'Se repite cada semana', mensual: 'Se repite cada mes', anual: 'Se repite cada año',
   }[evento.repeticion];
   const detalle = [`${EMOJI_CATEGORIA[evento.categoria] || '📌'} ${evento.categoria}: ${evento.titulo}`, horarioEvento(evento), repeticion,
     evento.grupo_id ? `👨‍👩‍👧 Compartido con ${nombreGrupo(evento.grupo_id)}` : '', 'Pulsa para editar']
     .filter(Boolean).join('\n');
-  const article = crearChip(`calendar-event categoria-${CLASE_CATEGORIA[evento.categoria] || 'otro'}`,
-    evento.hora_inicio, evento.titulo, detalle);
+  const article = crearChip(`calendar-event categoria-${CLASE_CATEGORIA[evento.categoria] || 'otro'}${continua ? ' is-continua' : ''}`,
+    hora, evento.titulo, detalle);
   article.addEventListener('click', (clic) => {
     clic.stopPropagation();
     alPulsar(evento);
@@ -311,6 +333,8 @@ async function renderizarCalendario() {
   const camposHora = [...calendarRoot.querySelectorAll('[data-event-hora]')];
   const campoGrupo = calendarRoot.querySelector('[data-event-grupo]');
   let eventoEditando = null;
+  let diasQueDura = 0;          // días después de empezar en que termina el evento que se edita
+  let fechaAnterior = '';       // para mover la fecha de fin a la vez que la de inicio
   // Día pulsado de un evento que se repite (null si no se repite o es nuevo)
   let ocurrencia = null;
 
@@ -349,6 +373,7 @@ async function renderizarCalendario() {
     if (alcance === 'uno') {
       // Ese día se convierte en un evento suelto: no tiene sentido la repetición
       form.elements.fecha.value = ocurrencia;
+      ponerFechaFin();
       campoRepeticion.hidden = true;
       campoHasta.hidden = true;
       formTitle.textContent = `Editar solo el ${formatearFecha(ocurrencia)}`;
@@ -359,14 +384,24 @@ async function renderizarCalendario() {
     form.elements.hasta.value = eventoEditando.hasta || '';
     if (alcance === 'siguientes') {
       form.elements.fecha.value = ocurrencia;
+      ponerFechaFin();
       formTitle.textContent = `Editar desde el ${formatearFecha(ocurrencia)} en adelante`;
       deleteButton.textContent = 'Borrar este y los siguientes';
     } else {
       form.elements.fecha.value = eventoEditando.fecha_inicio || eventoEditando.fecha;
+      ponerFechaFin();
       formTitle.textContent = 'Editar toda la serie';
       deleteButton.textContent = 'Borrar toda la serie';
     }
     actualizarCampoHasta();
+  }
+
+  // La fecha de fin, a la misma distancia de la de inicio que tenía el evento
+  function ponerFechaFin() {
+    form.elements.fecha_fin.value = diasQueDura > 0 && form.elements.fecha.value
+      ? sumarDiasClave(form.elements.fecha.value, diasQueDura) : '';
+    form.elements.fecha_fin.min = form.elements.fecha.value;
+    fechaAnterior = form.elements.fecha.value;
   }
 
   function urlEvento() {
@@ -394,6 +429,9 @@ async function renderizarCalendario() {
     form.elements.fecha.value = datos.fecha_inicio || datos.fecha || claveFecha(new Date());
     form.elements.hora_inicio.value = datos.hora_inicio || '';
     form.elements.hora_fin.value = datos.hora_fin || '';
+    diasQueDura = datos.fecha_fin ? Number(datos.dias) || Math.round(
+      (new Date(`${datos.fecha_fin}T12:00`) - new Date(`${datos.fecha}T12:00`)) / 86400000) : 0;
+    ponerFechaFin();
     form.elements.todo_dia.checked = Boolean(eventoEditando) && !datos.hora_inicio;
     actualizarTodoDia();
     form.elements.repeticion.value = datos.repeticion || '';
@@ -424,6 +462,20 @@ async function renderizarCalendario() {
   }
 
   form.elements.repeticion.addEventListener('change', actualizarCampoHasta);
+  // Si se cambia el día de inicio de algo que dura varios días, el de fin se mueve igual
+  form.elements.fecha.addEventListener('change', () => {
+    const fin = form.elements.fecha_fin.value;
+    if (fin && fechaAnterior && form.elements.fecha.value) {
+      const dias = Math.round((new Date(`${fin}T12:00`) - new Date(`${fechaAnterior}T12:00`)) / 86400000);
+      diasQueDura = Math.max(0, dias);
+    }
+    ponerFechaFin();
+  });
+  form.elements.fecha_fin.addEventListener('change', () => {
+    const fin = form.elements.fecha_fin.value;
+    diasQueDura = fin && form.elements.fecha.value
+      ? Math.max(0, Math.round((new Date(`${fin}T12:00`) - new Date(`${form.elements.fecha.value}T12:00`)) / 86400000)) : 0;
+  });
   form.elements.todo_dia.addEventListener('change', actualizarTodoDia);
   // Un cumpleaños nuevo suele ser de todo el día
   form.elements.categoria.addEventListener('change', () => {
@@ -446,6 +498,9 @@ async function renderizarCalendario() {
     if (form.elements.todo_dia.checked) {
       datos.hora_inicio = '';
       datos.hora_fin = '';
+    }
+    if (datos.fecha_fin === datos.fecha) {
+      datos.fecha_fin = '';
     }
     try {
       if (eventoEditando) {
@@ -528,7 +583,8 @@ async function renderizarCalendario() {
     for (let day = 1; day <= daysInMonth; day += 1) {
       const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       const tareasDelDia = state.tareas.filter((tarea) => tarea.fecha_limite === dateKey);
-      const eventosDelDia = state.eventos.filter((evento) => evento.fecha === dateKey);
+      // Un evento de varios días sale en todos los días que dura
+      const eventosDelDia = state.eventos.filter((evento) => evento.fecha <= dateKey && dateKey <= (evento.fecha_fin || evento.fecha));
       const dayCell = document.createElement('article');
       dayCell.className = `calendar-day${dateKey === hoyClave ? ' is-today' : ''}`;
       dayCell.title = 'Pulsa para añadir un evento este día';
@@ -544,7 +600,9 @@ async function renderizarCalendario() {
       // Primero lo de todo el día (eventos y luego tareas sin hora); después lo que tiene hora, en orden
       const etiquetas = [
         ...eventosDelDia.map((evento) => ({
-          orden: evento.hora_inicio ? `2 ${evento.hora_inicio}` : '0', el: crearEtiquetaEvento(evento, abrirFormulario)
+          // Lo que viene de días anteriores (o es de todo el día), arriba
+          orden: evento.hora_inicio && evento.fecha === dateKey ? `2 ${evento.hora_inicio}` : '0',
+          el: crearEtiquetaEvento(evento, abrirFormulario, dateKey)
         })),
         ...tareasDelDia.map((tarea) => ({
           orden: tarea.hora_limite ? `2 ${tarea.hora_limite}` : '1', el: crearEtiquetaTarea(tarea)
@@ -762,7 +820,7 @@ async function renderizarCalendario() {
     const eventosVisibles = eventos.filter((evento) =>
       filtros.tipos.includes(evento.categoria)
       && coincide(evento.titulo)
-      && (filtros.pasados || !yaPaso(evento.fecha, evento.hora_fin || evento.hora_inicio)));
+      && (filtros.pasados || !yaPaso(evento.fecha_fin || evento.fecha, evento.hora_fin || evento.hora_inicio)));
     // Las tareas vencidas sin terminar se quedan (marcadas como atrasadas) para que no se olviden
     const tareasVisibles = tareasRango.filter((tarea) =>
       filtros.tipos.includes('tarea')
@@ -1975,12 +2033,17 @@ async function renderizarInicio() {
 
   // Agenda de hoy: eventos, avisos y tareas con hora (lo de todo el día, arriba)
   const agenda = [
-    ...eventos.map((e) => ({
-      orden: e.hora_inicio || '', cuando: e.hora_inicio || 'Todo el día',
-      texto: `${EMOJI_CATEGORIA[e.categoria] || '📌'} ${e.titulo}`,
-      color: COLOR_CATEGORIA[e.categoria] || 'var(--gris)',
-      pasado: pasoYa(e.fecha, e.hora_fin || e.hora_inicio)
-    })),
+    ...eventos.map((e) => {
+      const deAntes = e.fecha < hoyClave;  // empezó otro día y sigue hoy
+      return {
+        orden: deAntes || !e.hora_inicio ? '' : e.hora_inicio,
+        cuando: deAntes ? (e.hora_fin && e.fecha_fin === hoyClave ? `Hasta ${e.hora_fin}` : 'Todo el día')
+          : (e.hora_inicio || 'Todo el día'),
+        texto: `${EMOJI_CATEGORIA[e.categoria] || '📌'} ${e.titulo}`,
+        color: COLOR_CATEGORIA[e.categoria] || 'var(--gris)',
+        pasado: pasoYa(e.fecha_fin || e.fecha, e.hora_fin || e.hora_inicio)
+      };
+    }),
     ...avisosHoy.map((r) => ({
       orden: r.cuando.slice(11, 16), cuando: r.cuando.slice(11, 16), texto: `⏰ ${r.texto}`,
       color: 'var(--accent)', pasado: pasoYa(hoyClave, r.cuando.slice(11, 16))
@@ -2039,8 +2102,8 @@ async function renderizarInicio() {
 
   // Resumen del día, hecho con reglas a partir de lo anterior
   const puntos = [];
-  const eventosQueQuedan = eventos.filter((e) => !pasoYa(e.fecha, e.hora_fin || e.hora_inicio));
-  const siguiente = eventosQueQuedan.find((e) => e.hora_inicio);
+  const eventosQueQuedan = eventos.filter((e) => !pasoYa(e.fecha_fin || e.fecha, e.hora_fin || e.hora_inicio));
+  const siguiente = eventosQueQuedan.find((e) => e.hora_inicio && e.fecha === hoyClave);
   if (eventos.length) {
     puntos.push(`Tienes ${eventos.length === 1 ? '1 evento' : `${eventos.length} eventos`} hoy`
       + (siguiente ? `; el siguiente, «${siguiente.titulo}» a las ${siguiente.hora_inicio}.` : '.'));

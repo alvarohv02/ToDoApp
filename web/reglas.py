@@ -438,7 +438,8 @@ def _limpiar_titulo(texto):
 
 
 def _sumar_minutos(hora, minutos):
-    total = min(int(hora[:2]) * 60 + int(hora[3:]) + minutos, 23 * 60 + 59)
+    """'23:00' + 180 -> '02:00': si pasa de medianoche, el evento termina al día siguiente."""
+    total = (int(hora[:2]) * 60 + int(hora[3:]) + minutos) % (24 * 60)
     return f'{total // 60:02d}:{total % 60:02d}'
 
 
