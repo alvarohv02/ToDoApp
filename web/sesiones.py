@@ -258,7 +258,13 @@ def login():
     session['uid'] = datos['id']
     session['v'] = datos['version_sesion']
     session.permanent = request.form.get('recordar') == '1'
+    session['sid'] = secrets.token_hex(8)  # identifica este dispositivo (p. ej. para no avisarle de su propio inicio)
     log.info('Sesión iniciada: %s', datos['usuario'])
+    try:
+        import notificaciones  # aquí para evitar una importación circular al arrancar
+        notificaciones.avisar_inicio_sesion(datos, request.headers.get('User-Agent'), request.remote_addr, session['sid'])
+    except Exception:  # noqa: BLE001 - que falle el aviso no impide entrar
+        log.exception('No se pudo crear la notificación de inicio de sesión')
     return redirect(siguiente)
 
 

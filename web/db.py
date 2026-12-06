@@ -245,6 +245,25 @@ def init_db():
         if 'estado' not in columnas:
             connection.execute("ALTER TABLE usuarios ADD COLUMN estado TEXT NOT NULL DEFAULT 'activo'")
 
+        # Notificaciones dentro de la web (la campana). sesion: la sesión que la ha provocado (p. ej. el
+        # dispositivo que acaba de iniciar sesión), que no la cuenta como nueva
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS notificaciones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                tipo TEXT NOT NULL,
+                titulo TEXT NOT NULL,
+                texto TEXT NOT NULL DEFAULT '',
+                enlace TEXT NOT NULL DEFAULT '',
+                sesion TEXT NOT NULL DEFAULT '',
+                leida INTEGER NOT NULL DEFAULT 0,
+                creado_en TEXT NOT NULL
+            )
+            '''
+        )
+        connection.execute('CREATE INDEX IF NOT EXISTS idx_notificaciones ON notificaciones (usuario_id, id)')
+
         # Enlaces para poner una contraseña nueva que manda el administrador por el bot. Solo se guarda el
         # hash del enlace (quien vea la base de datos no puede usarlo), caduca y sirve una sola vez
         connection.execute(
@@ -1482,6 +1501,54 @@ def crear_restablecimiento(usuario_id, token_hash, caduca):
         connection.commit()
 
 
+# --- Notificaciones de la web ---------------------------------------------------------------
+
+MAX_NOTIFICACIONES = 50  # por usuario: las más antiguas se van borrando
+
+
+def crear_notificacion(usuario_id, tipo, titulo, texto='', enlace='', sesion=''):
+    with get_db_connection() as connection:
+        cursor = connection.execute(
+            'INSERT INTO notificaciones (usuario_id, tipo, titulo, texto, enlace, sesion, creado_en) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (usuario_id, tipo, titulo, texto, enlace, sesion, datetime.now().isoformat(timespec='seconds')))
+        connection.execute(
+            'DELETE FROM notificaciones WHERE usuario_id = ? AND id NOT IN '
+            '(SELECT id FROM notificaciones WHERE usuario_id = ? ORDER BY id DESC LIMIT ?)',
+            (usuario_id, usuario_id, MAX_NOTIFICACIONES))
+        connection.commit()
+    return cursor.lastrowid
+
+
+def listar_notificaciones(usuario_id):
+    """Las notificaciones del usuario, de la más reciente a la más antigua."""
+    with get_db_connection() as connection:
+        filas = connection.execute(
+            'SELECT id, tipo, titulo, texto, enlace, sesion, leida, creado_en FROM notificaciones '
+            'WHERE usuario_id = ? ORDER BY id DESC', (usuario_id,)).fetchall()
+    return [{**dict(f), 'leida': bool(f['leida'])} for f in filas]
+
+
+def contar_notificaciones(usuario_id, sesion=''):
+    """Las que no ha leído, sin contar las que ha provocado esta misma sesión."""
+    with get_db_connection() as connection:
+        return connection.execute(
+            'SELECT COUNT(*) FROM notificaciones WHERE usuario_id = ? AND leida = 0 AND sesion != ?',
+            (usuario_id, sesion or '-')).fetchone()[0]  # sin sesión ("-" no es de ninguna), cuentan todas
+
+
+def marcar_notificaciones_leidas(usuario_id):
+    with get_db_connection() as connection:
+        connection.execute('UPDATE notificaciones SET leida = 1 WHERE usuario_id = ? AND leida = 0', (usuario_id,))
+        connection.commit()
+
+
+def borrar_notificaciones(usuario_id):
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM notificaciones WHERE usuario_id = ?', (usuario_id,))
+        connection.commit()
+
+
 def borrar_restablecimientos(usuario_id):
     with get_db_connection() as connection:
         connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ?', (usuario_id,))
@@ -1547,6 +1614,7 @@ def borrar_usuario(usuario_id):
         # Las tareas que se acaban de borrar tampoco pueden seguir en las carpetas de otros
         connection.execute('DELETE FROM tarea_carpetas WHERE tarea_id NOT IN (SELECT id FROM tareas)')
         connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM notificaciones WHERE usuario_id = ?', (usuario_id,))
         connection.execute('DELETE FROM usuarios WHERE id = ?', (usuario_id,))
         connection.commit()
 

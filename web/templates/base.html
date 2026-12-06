@@ -77,6 +77,11 @@
                     {% if usuario %}
                     <div class="sidebar-usuario">
                         <a class="sidebar-usuario-nombre" href="/cuenta{{ ancla_cuenta }}" title="Tu cuenta">👤 {{ usuario.nombre }}{% if solicitudes %} <span class="insignia" title="Pendiente de revisar">{{ solicitudes }}</span>{% endif %}</a>
+                        <button type="button" class="notif-boton" data-notificaciones-boton aria-haspopup="dialog" aria-expanded="false"
+                                title="Notificaciones" aria-label="Notificaciones{% if notificaciones_sin_leer %} ({{ notificaciones_sin_leer }} nuevas){% endif %}">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+                            <span class="insignia" data-notificaciones-numero {% if not notificaciones_sin_leer %}hidden{% endif %}>{{ notificaciones_sin_leer }}</span>
+                        </button>
                         <form method="post" action="/logout">
                             <button type="submit" class="sidebar-salir" title="Cerrar sesión">Salir</button>
                         </form>
@@ -96,10 +101,22 @@
             </main>
         </div>
 
+        {% if usuario %}
+        {# Panel de la campana: se rellena desde /api/notificaciones al abrirlo #}
+        <div class="notif-panel" data-notificaciones-panel role="dialog" aria-label="Notificaciones" hidden>
+            <div class="notif-cabecera">
+                <h2>Notificaciones</h2>
+                <button type="button" class="enlace-boton" data-notificaciones-borrar hidden>Borrar todas</button>
+                <button type="button" class="notif-cerrar" data-notificaciones-cerrar aria-label="Cerrar">×</button>
+            </div>
+            <ul class="notif-lista" data-notificaciones-lista><li class="notif-vacio">Cargando…</li></ul>
+        </div>
+        {% endif %}
+
         <nav class="mobile-nav" aria-label="Secciones">
             {% for href, texto, nombre in secciones %}
             {# Abajo, en el móvil, caben seis secciones solo con nombres cortos #}
-            <a class="mobile-link{% if ruta == href or (href == '/' and ruta == '/index') %} is-active{% endif %}" href="{{ href }}" title="{{ texto }}">
+            <a class="mobile-link{% if ruta == href or (href == '/' and ruta == '/index') %} is-active{% endif %}{% if nombre == 'inicio' and notificaciones_sin_leer %} tiene-aviso{% endif %}" href="{{ href }}" title="{{ texto }}"{% if nombre == 'inicio' %} data-notificaciones-punto{% endif %}>
                 {{ icono(nombre) }}<span>{{ 'Avisos' if nombre == 'recordatorios' else texto }}</span>
             </a>
             {% endfor %}

@@ -3911,3 +3911,216 @@ html.cargando-datos .carga-datos {
     margin-top: 0.5rem;
 }
 
+/* Notificaciones: la campana (barra lateral y, en el móvil, el inicio) y su panel */
+.insignia[hidden],
+.notif-panel[hidden] {
+    display: none;
+}
+
+.notif-boton {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    margin-left: auto;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.notif-boton:hover,
+.notif-boton[aria-expanded="true"] {
+    color: var(--accent);
+}
+
+.notif-boton svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.notif-boton .insignia {
+    position: absolute;
+    top: -0.4rem;
+    right: -0.45rem;
+    margin: 0;
+    min-width: 1.1rem;
+    height: 1.1rem;
+    font-size: 0.65rem;
+}
+
+/* En el inicio del móvil, del mismo alto que el botón de la cuenta */
+.notif-boton.btn {
+    width: auto;
+    height: auto;
+    min-width: 2.75rem;
+    margin-left: 0;
+}
+
+.notif-panel {
+    position: fixed;
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    width: min(380px, calc(100vw - 1.5rem));
+    max-height: min(70vh, 560px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+}
+
+.notif-cabecera {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.8rem 0.9rem 0.7rem 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.notif-cabecera h2 {
+    margin: 0 auto 0 0;
+    font-size: 1rem;
+}
+
+.notif-cerrar {
+    width: 1.9rem;
+    height: 1.9rem;
+    border: none;
+    border-radius: 8px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.notif-lista {
+    margin: 0;
+    padding: 0.4rem;
+    list-style: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.notif-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.15rem 0.7rem;
+    padding: 0.65rem 0.7rem;
+    border-radius: var(--radius-sm);
+}
+
+.notif-item + .notif-item {
+    margin-top: 0.15rem;
+}
+
+.notif-item.is-nueva {
+    background: var(--accent-soft);
+}
+
+.notif-icono {
+    grid-row: span 3;
+    font-size: 1.2rem;
+    line-height: 1.4;
+}
+
+.notif-titulo {
+    font-weight: 700;
+    font-size: 0.92rem;
+}
+
+.notif-item.is-nueva .notif-titulo::after {
+    content: '';
+    display: inline-block;
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-left: 0.4rem;
+    border-radius: 50%;
+    background: var(--accent);
+    vertical-align: middle;
+}
+
+.notif-texto {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.notif-pie {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    color: var(--text-faint);
+    font-size: 0.78rem;
+}
+
+.notif-pie a {
+    color: var(--accent);
+    font-weight: 650;
+}
+
+.notif-vacio {
+    padding: 1.5rem 1rem;
+    text-align: center;
+    color: var(--text-faint);
+    font-size: 0.9rem;
+}
+
+/* Barra de abajo del móvil: un punto en «Inicio» si hay notificaciones nuevas */
+.mobile-link.tiene-aviso {
+    position: relative;
+}
+
+.mobile-link.tiene-aviso::after {
+    content: '';
+    position: absolute;
+    top: 0.3rem;
+    left: calc(50% + 0.45rem);
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--danger);
+    box-shadow: 0 0 0 2px var(--surface);
+}
+
+.notif-boton.solo-movil {
+    display: none;
+}
+
+@media (max-width: 860px) {
+    .notif-boton.solo-movil {
+        display: inline-grid;
+    }
+}
+
+/* La campana del inicio en el móvil: cuadrada, del alto de los botones de al lado, con el número dentro */
+.page-actions .notif-boton.btn {
+    flex: none;
+    align-self: stretch;
+    width: 3.1rem;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+}
+
+.page-actions .notif-boton.btn svg {
+    width: 1.3rem;
+    height: 1.3rem;
+}
+
+.page-actions .notif-boton.btn .insignia {
+    top: 0.3rem;
+    right: 0.3rem;
+}
+

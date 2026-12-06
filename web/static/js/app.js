@@ -3446,10 +3446,165 @@ function iniciarAppInstalable() {
   });
 }
 
+// --- Notificaciones (la campana) ------------------------------------------------------------
+
+const API_NOTIFICACIONES = '/api/notificaciones';
+const ICONO_NOTIFICACION = { inicio_sesion: '🔐' };
+const CADA_CUANTO_NOTIFICACIONES = 60 * 1000;
+
+// "2026-12-06T14:03:00" -> "hace 5 min", "hoy a las 14:03", "ayer a las 9:10", "03/12 a las 10:00"
+function cuandoFueNotificacion(texto) {
+  const momento = new Date(texto);
+  const minutos = Math.round((Date.now() - momento) / 60000);
+  if (minutos < 1) return 'ahora mismo';
+  if (minutos < 60) return `hace ${minutos} min`;
+  const hora = `${momento.getHours()}:${String(momento.getMinutes()).padStart(2, '0')}`;
+  const dias = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(momento).setHours(0, 0, 0, 0)) / 86400000);
+  if (dias === 0) return `hoy a las ${hora}`;
+  if (dias === 1) return `ayer a las ${hora}`;
+  return `${String(momento.getDate()).padStart(2, '0')}/${String(momento.getMonth() + 1).padStart(2, '0')} a las ${hora}`;
+}
+
+function filaNotificacion(notificacion, nueva) {
+  const li = document.createElement('li');
+  li.className = 'notif-item' + (nueva ? ' is-nueva' : '');
+  const icono = document.createElement('span');
+  icono.className = 'notif-icono';
+  icono.setAttribute('aria-hidden', 'true');
+  icono.textContent = ICONO_NOTIFICACION[notificacion.tipo] || '🔔';
+  const titulo = document.createElement('span');
+  titulo.className = 'notif-titulo';
+  titulo.textContent = notificacion.titulo;
+  const texto = document.createElement('span');
+  texto.className = 'notif-texto';
+  texto.textContent = notificacion.texto;
+  const pie = document.createElement('span');
+  pie.className = 'notif-pie';
+  const cuando = document.createElement('span');
+  cuando.textContent = cuandoFueNotificacion(notificacion.creado_en);
+  pie.append(cuando);
+  if (notificacion.esta_sesion) {
+    const este = document.createElement('span');
+    este.textContent = '· Este dispositivo';
+    pie.append(este);
+  } else if (notificacion.tipo === 'inicio_sesion' && notificacion.enlace) {
+    const enlace = document.createElement('a');
+    enlace.href = notificacion.enlace;
+    enlace.textContent = '¿No has sido tú? Cambia la contraseña';
+    pie.append(enlace);
+  }
+  li.append(icono, titulo, texto, pie);
+  return li;
+}
+
+function iniciarNotificaciones() {
+  const panel = document.querySelector('[data-notificaciones-panel]');
+  if (!panel) return;
+  const botones = [...document.querySelectorAll('[data-notificaciones-boton]')];
+  const lista = panel.querySelector('[data-notificaciones-lista]');
+  const borrar = panel.querySelector('[data-notificaciones-borrar]');
+  let abiertoDesde = null;
+
+  function ponerNumero(numero) {
+    document.querySelectorAll('[data-notificaciones-numero]').forEach((insignia) => {
+      insignia.textContent = numero;
+      insignia.hidden = !numero;
+    });
+    botones.forEach((boton) => boton.setAttribute('aria-label', numero ? `Notificaciones (${numero} nuevas)` : 'Notificaciones'));
+    const punto = document.querySelector('[data-notificaciones-punto]');
+    if (punto) punto.classList.toggle('tiene-aviso', numero > 0);
+  }
+
+  function mensaje(texto) {
+    lista.replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'notif-vacio';
+    li.textContent = texto;
+    lista.append(li);
+  }
+
+  // Junto a la campana: a su derecha en la barra lateral, debajo en el móvil
+  function colocar(boton) {
+    const caja = boton.getBoundingClientRect();
+    Object.assign(panel.style, { top: '', bottom: '', left: '', right: '' });
+    if (window.innerWidth <= 860) {
+      Object.assign(panel.style, { top: `${caja.bottom + 8}px`, right: '0.75rem' });
+    } else {
+      Object.assign(panel.style, { left: `${caja.right + 12}px`, bottom: `${Math.max(12, window.innerHeight - caja.bottom)}px` });
+    }
+  }
+
+  async function abrir(boton) {
+    abiertoDesde = boton;
+    colocar(boton);
+    panel.hidden = false;
+    botones.forEach((b) => b.setAttribute('aria-expanded', String(b === boton)));
+    mensaje('Cargando…');
+    try {
+      const respuesta = await fetch(API_NOTIFICACIONES);
+      if (!respuesta.ok) throw new Error();
+      const datos = await respuesta.json();
+      lista.replaceChildren(...datos.notificaciones.map((n) => filaNotificacion(n, !n.leida)));
+      if (!datos.notificaciones.length) mensaje('No tienes notificaciones.');
+      borrar.hidden = !datos.notificaciones.length;
+      // Abrir el panel las da por vistas (se siguen resaltando mientras esté abierto)
+      if (datos.notificaciones.some((n) => !n.leida)) {
+        await fetch(`${API_NOTIFICACIONES}/leidas`, { method: 'POST' });
+      }
+      ponerNumero(0);
+    } catch (error) {
+      mensaje('No se han podido cargar las notificaciones.');
+    }
+  }
+
+  function cerrar() {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    botones.forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    if (abiertoDesde && document.activeElement && panel.contains(document.activeElement)) abiertoDesde.focus();
+    abiertoDesde = null;
+  }
+
+  botones.forEach((boton) => boton.addEventListener('click', (evento) => {
+    evento.stopPropagation();
+    if (!panel.hidden && abiertoDesde === boton) cerrar();
+    else abrir(boton);
+  }));
+  panel.querySelector('[data-notificaciones-cerrar]').addEventListener('click', cerrar);
+  borrar.addEventListener('click', async () => {
+    if (!window.confirm('¿Borrar todas las notificaciones?')) return;
+    const respuesta = await fetch(API_NOTIFICACIONES, { method: 'DELETE' });
+    if (respuesta.ok) {
+      mensaje('No tienes notificaciones.');
+      borrar.hidden = true;
+      ponerNumero(0);
+    }
+  });
+  document.addEventListener('click', (evento) => {
+    if (!panel.hidden && !panel.contains(evento.target)) cerrar();
+  });
+  document.addEventListener('keydown', (evento) => {
+    if (evento.key === 'Escape') cerrar();
+  });
+  window.addEventListener('resize', () => { if (!panel.hidden && abiertoDesde) colocar(abiertoDesde); });
+
+  // Si alguien entra en tu cuenta con la página abierta, el número aparece sin recargar
+  async function comprobar() {
+    if (document.visibilityState !== 'visible' || !panel.hidden) return;
+    try {
+      const respuesta = await fetch(`${API_NOTIFICACIONES}/contar`);
+      if (respuesta.ok) ponerNumero((await respuesta.json()).sin_leer);
+    } catch (error) { /* sin conexión: ya se mirará la próxima vez */ }
+  }
+  setInterval(comprobar, CADA_CUANTO_NOTIFICACIONES);
+  document.addEventListener('visibilitychange', comprobar);
+}
+
 function iniciarAplicacion() {
   vigilarSesion();
   iniciarAppInstalable();
   iniciarTema();
+  iniciarNotificaciones();
   renderizarInicio();
   renderizarVistaTareas();
   renderizarCalendario();
