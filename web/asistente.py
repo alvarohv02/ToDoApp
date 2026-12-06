@@ -216,9 +216,8 @@ def _destinos(telefono):
 
 
 def _ve_el_correo():
-    """El correo configurado en el .env es del administrador: los demás usuarios no lo ven."""
-    usuario = db.usuario_actual()
-    return usuario is None or usuario['es_admin']
+    """Si el usuario tiene algún correo conectado (cada uno ve solo los suyos)."""
+    return correo.configurado()
 
 
 @contextmanager
@@ -307,9 +306,8 @@ HECHO_CORREO = {'leido': '✓ Marcado como leído', 'archivar': '🗄️ Archiva
 
 def _listar_correos(telefono):
     if not _ve_el_correo():
-        return 'Tu usuario aún no tiene cuentas de correo conectadas.'
-    if not correo.configurado():
-        return 'Aún no hay cuentas de correo conectadas. Se añaden en el .env del servidor (ver deploy/INSTALAR.md).'
+        return ('Aún no has conectado ningún correo. Hazlo en la web, en *Conexiones* → *Correo*: te explica '
+                'paso a paso cómo sacar la contraseña de aplicación.')
     cuentas = correo.resumen_cuentas()
     if not any(c['actualizado'] for c in cuentas):
         correo.actualizar()  # recién arrancado: aún no se habían mirado

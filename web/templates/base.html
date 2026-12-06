@@ -35,12 +35,8 @@
             ('/recordatorios', 'Recordatorios', 'recordatorios'),
             ('/notas', 'Notas', 'notas'),
         ] %}
-        {# El correo configurado es del administrador; los demás ven "Cuenta" en su lugar #}
-        {% if usuario and usuario.es_admin %}
-            {% set secciones = secciones + [('/correos', 'Correos', 'correos')] %}
-        {% else %}
-            {% set secciones = secciones + [('/cuenta', 'Cuenta', 'cuenta')] %}
-        {% endif %}
+        {# Cada uno conecta su propio correo (en Conexiones) #}
+        {% set secciones = secciones + [('/correos', 'Correos', 'correos')] %}
         {% macro icono(nombre) -%}
             {%- if nombre == 'inicio' -%}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -56,6 +52,8 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>
             {%- elif nombre == 'cuenta' -%}
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg>
+            {%- elif nombre == 'conexiones' -%}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6.5 7h11v4a5.5 5.5 0 0 1-11 0zM12 16.5V21"/></svg>
             {%- endif -%}
         {%- endmacro %}
 
@@ -72,6 +70,12 @@
                         {{ icono(nombre) }}<span>{{ texto }}</span>
                     </a>
                     {% endfor %}
+                    {% if usuario %}
+                    <a class="nav-link{% if ruta == '/conectar' %} is-active{% endif %}" href="/conectar"
+                       {% if ruta == '/conectar' %}aria-current="page"{% endif %}>
+                        {{ icono('conexiones') }}<span>Conexiones</span>
+                    </a>
+                    {% endif %}
                 </nav>
                 <div class="sidebar-footer">
                     {% if usuario %}

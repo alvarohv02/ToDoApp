@@ -5,6 +5,7 @@ abrir puertos, dominio ni HTTPS. Se arranca en un hilo desde app.py si hay TELEG
 """
 import logging
 import os
+import re
 import threading
 import time
 
@@ -39,6 +40,26 @@ def _api(metodo, espera_http=15, **datos):
     if not cuerpo.get('ok'):
         raise RuntimeError(f'Telegram {metodo}: {cuerpo.get("description")}')
     return cuerpo['result']
+
+
+_bot = {}
+
+
+def nombre_del_bot():
+    """El @nombre del bot (para el enlace t.me/...), o '' si no hay bot o Telegram no contesta."""
+    if not os.getenv('TELEGRAM_TOKEN'):
+        return ''
+    if not _bot.get('nombre'):
+        try:
+            _bot['nombre'] = _api('getMe', espera_http=8).get('username', '')
+        except (requests.RequestException, RuntimeError, ValueError) as error:
+            log.warning('No se pudo saber el nombre del bot de Telegram: %s', error)
+            return ''
+    return _bot['nombre']
+
+
+# "/start CÓDIGO": el botón «Conectar con Telegram» de la web abre el bot con el código de esa cuenta
+CONECTAR = re.compile(r'/start(?:@\w+)?\s+([A-Za-z0-9]{8})')
 
 
 def _usuarios_permitidos():
@@ -94,12 +115,18 @@ def _procesar(update):
     chat_id = mensaje['chat']['id']
     usuario = mensaje.get('from', {})
 
+    conectar = CONECTAR.fullmatch((mensaje.get('text') or '').strip())
+    if conectar and mensaje['chat'].get('type') == 'private' and usuario.get('id'):
+        import conexiones  # aquí para evitar una importación circular al arrancar
+        enviar_mensaje(chat_id, conexiones.vincular_telegram(usuario['id'], conectar.group(1)))
+        return
+
     if not _autorizado(usuario):
         log.warning('Mensaje de Telegram de un usuario no autorizado: %s', usuario)
-        # Le decimos su id para que lo ponga al registrarse en la web (o en su página Cuenta)
-        enviar_mensaje(chat_id, f'Todavía no puedes usar este bot. Tu id de Telegram es {usuario.get("id")}: '
-                                'ponlo al registrarte en la web (o en tu página Cuenta) y, cuando el '
-                                'administrador apruebe tu cuenta, ya podrás escribirme.')
+        # Cómo conectarse: con el botón de la web (o, si se registra, poniendo su id)
+        enviar_mensaje(chat_id, 'Todavía no puedes usar este bot. Para conectarlo, entra en la web, ve a '
+                                '*Conexiones* → *Telegram* y pulsa *Conectar con Telegram*.\n\n'
+                                f'(Si te lo piden, tu id de Telegram es {usuario.get("id")}.)')
         return
 
     texto = _texto_de(mensaje)

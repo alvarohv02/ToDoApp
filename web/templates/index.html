@@ -36,7 +36,7 @@
             <ul class="checklist" data-inicio-prioridades><li class="empty-state">Cargando…</li></ul>
         </section>
 
-        <section class="card panel-card"{% if usuario and not usuario.es_admin %} hidden{% endif %}>
+        <section class="card panel-card">
             <div class="card-header">
                 <h2 class="card-title"><span class="panel-icono">📧</span> Correos no leídos</h2>
                 <a class="card-link" href="/correos" data-inicio-correos-enlace>Ver todos →</a>
@@ -52,9 +52,10 @@
             <ul class="checklist" data-inicio-pendientes><li class="empty-state">Cargando…</li></ul>
         </section>
 
-        <section class="card panel-card panel-ancho"{% if usuario and not usuario.es_admin %} hidden{% endif %}>
+        <section class="card panel-card panel-ancho">
             <div class="card-header">
                 <h2 class="card-title"><span class="panel-icono">🔗</span> Herramientas conectadas</h2>
+                <a class="card-link" href="/conectar">Configurar →</a>
             </div>
             <ul class="conexiones" data-inicio-conexiones><li class="empty-state">Cargando…</li></ul>
         </section>

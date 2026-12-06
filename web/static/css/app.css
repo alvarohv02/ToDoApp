@@ -4124,3 +4124,278 @@ html.cargando-datos .carga-datos {
     right: 0.3rem;
 }
 
+/* Página Conexiones */
+.conexion-resumen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.conexion-pastilla {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.88rem;
+    font-weight: 650;
+}
+
+.conexion-pastilla span {
+    color: var(--text-faint);
+    font-weight: 600;
+}
+
+.conexion-pastilla.is-ok span {
+    color: var(--success);
+}
+
+.conexion-pastilla.is-error span {
+    color: var(--danger);
+}
+
+.conexion-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.85rem;
+    max-width: 720px;
+    margin-bottom: 1rem;
+    scroll-margin-top: 1rem;
+}
+
+.conexion-card > * {
+    max-width: 100%;
+}
+
+.conexion-card form {
+    margin: 0;
+}
+
+.conexion-card .card-text {
+    margin: 0;
+}
+
+.conexion-situacion {
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-weight: 600;
+}
+
+.conexion-situacion.is-ok {
+    background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
+.conexion-situacion.is-error {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.conexion-situacion a {
+    color: var(--accent);
+}
+
+.pasos {
+    margin: 0;
+    padding-left: 1.4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    line-height: 1.5;
+}
+
+.pasos li::marker {
+    color: var(--accent);
+    font-weight: 700;
+}
+
+.pasos li.is-hecho {
+    color: var(--text-faint);
+    text-decoration: line-through;
+}
+
+.pasos ul {
+    margin: 0.4rem 0 0;
+    padding-left: 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.pasos a:not(.btn),
+.conexion-ayuda a:not(.btn) {
+    color: var(--accent);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.pasos code,
+.conexion-card code {
+    padding: 0.05rem 0.3rem;
+    border-radius: 5px;
+    background: var(--surface-2);
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
+.pasos-accion {
+    margin-top: 0.5rem;
+}
+
+.conexion-esperando {
+    margin: 0;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.conexion-ayuda {
+    width: 100%;
+    color: var(--text-muted);
+    font-size: 0.92rem;
+}
+
+.conexion-ayuda summary {
+    cursor: pointer;
+    font-weight: 650;
+    color: var(--text);
+}
+
+.conexion-ayuda[open] summary {
+    margin-bottom: 0.7rem;
+}
+
+.conexion-ayuda p {
+    margin: 0.4rem 0;
+}
+
+.conexion-codigo {
+    font-size: 1.1rem !important;
+    letter-spacing: 0.05em;
+    user-select: all;
+}
+
+.conexion-copiar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.45rem;
+}
+
+.conexion-copiar code {
+    padding: 0.4rem 0.6rem !important;
+    user-select: all;
+}
+
+.conexion-cuentas {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.conexion-cuentas li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+
+.conexion-cuentas li > div {
+    min-width: 0;
+    flex: 1 1 14rem;
+    overflow-wrap: anywhere;
+}
+
+.conexion-cuentas span {
+    color: var(--text-muted);
+}
+
+.conexion-cuentas small {
+    display: block;
+    color: var(--text-faint);
+}
+
+.conexion-cuentas small.is-error {
+    color: var(--danger);
+}
+
+.conexion-anadir {
+    width: 100%;
+}
+
+.conexion-anadir > summary {
+    list-style: none;
+    display: inline-flex;
+    cursor: pointer;
+}
+
+.conexion-anadir > summary::-webkit-details-marker {
+    display: none;
+}
+
+.conexion-anadir[open] > summary {
+    margin-bottom: 0.9rem;
+}
+
+.conexion-anadir > * + * {
+    margin-top: 0.85rem;
+}
+
+.conexion-proveedores {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.conexion-proveedores label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.conexion-proveedores label:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.conexion-guia[hidden],
+.conexion-form[hidden],
+.field[hidden] {
+    display: none;
+}
+
+.conexion-form {
+    max-width: 460px;
+}
+
+.conexion-solo-admin {
+    margin-left: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text-faint);
+    font-size: 0.72rem;
+    font-weight: 650;
+    vertical-align: middle;
+}
+

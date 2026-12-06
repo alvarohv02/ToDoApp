@@ -9,6 +9,7 @@ from flask import Flask, g, jsonify, render_template, request, send_from_directo
 load_dotenv(Path(__file__).resolve().parent.parent / '.env')
 
 import asignaciones
+import conexiones
 import avisos
 import copias
 import correo
@@ -25,6 +26,7 @@ from whatsapp import whatsapp_bp
 app = Flask(__name__)
 app.register_blueprint(whatsapp_bp)
 app.register_blueprint(notificaciones.notificaciones_bp)
+app.register_blueprint(conexiones.conexiones_bp)
 # Inicio de sesión: todas las páginas y la API lo piden salvo el webhook, /legal/ y los estáticos
 sesiones.configurar(app)
 
@@ -143,11 +145,17 @@ def correo_accion_api(cuenta, uid, que):
 
 @app.route('/api/conexiones')
 def conexiones_api():
-    """Qué está conectado, para el panel de inicio (sin datos sensibles)."""
+    """Qué tiene conectado el usuario, para el panel de inicio (sin datos sensibles).
+
+    whatsapp es None si no lo tiene (solo lo activa el administrador): así no sale en el panel.
+    """
+    chats = usuarios.chats_de(g.usuario)
+    tiene_whatsapp = any(not c.startswith('tg:') for c in chats)
     return jsonify({
-        'google': {**google_cal.estado, 'configurado': google_cal.configurado()},
-        'telegram': bool(os.getenv('TELEGRAM_TOKEN')),
-        'whatsapp': bool(os.getenv('TOKEN') and os.getenv('WHATSAPP_PHONE_NUMBER_ID')),
+        'google': google_cal.estado_de(),
+        'telegram': bool(os.getenv('TELEGRAM_TOKEN')) and any(c.startswith('tg:') for c in chats),
+        'whatsapp': (bool(os.getenv('TOKEN') and os.getenv('WHATSAPP_PHONE_NUMBER_ID'))
+                     if tiene_whatsapp or g.usuario['es_admin'] else None),
         'correos': correo.resumen_cuentas(),
     })
 
@@ -281,20 +289,22 @@ def evento_api(evento_id):
 
 @app.route('/api/google/estado')
 def google_estado():
-    return jsonify({**google_cal.estado, 'configurado': google_cal.configurado()})
+    return jsonify(google_cal.estado_de())
 
 
 @app.route('/api/google/sincronizar', methods=['POST'])
 def google_sincronizar():
     if not google_cal.configurado():
-        return jsonify({'error': 'Google Calendar no está configurado'}), 400
+        return jsonify({'error': 'Google Calendar no está conectado'}), 400
     try:
         google_cal.sincronizar()
-    except Exception:  # el detalle queda en el estado y en el log
+    except google_cal.GoogleError:
+        return jsonify(google_cal.estado_de()), 502
+    except Exception:  # el detalle queda en el log
         app.logger.exception('Error sincronizando con Google Calendar')
-        return jsonify({**google_cal.estado, 'configurado': True,
+        return jsonify({**google_cal.estado_de(),
                         'error': 'No se pudo sincronizar con Google (detalles en los registros del servidor)'}), 502
-    return jsonify({**google_cal.estado, 'configurado': True})
+    return jsonify(google_cal.estado_de())
 
 
 @app.route('/api/recordatorios', methods=['GET', 'POST'])

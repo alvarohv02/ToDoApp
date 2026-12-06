@@ -17,6 +17,12 @@
     {% if mensaje %}<p class="aviso-ok" role="status">{{ mensaje }}</p>{% endif %}
     {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
+    <section class="card cuenta-card cuenta-conexiones">
+        <h2 class="card-title">🔗 Conexiones</h2>
+        <p class="card-text">Telegram, Google Calendar y tu correo se conectan en su propia página, con las instrucciones paso a paso.</p>
+        <div><a class="btn btn-primary" href="/conectar">Ir a Conexiones</a></div>
+    </section>
+
     <section class="card cuenta-card">
         <h2 class="card-title">Cambiar la contraseña</h2>
         <p class="card-text">Al cambiarla se cierra la sesión en tus otros dispositivos.</p>
@@ -84,18 +90,11 @@
         </div>
         {% endif %}
         {% else %}
-        {% if whatsapp %}
-        <ul class="cuenta-chats"><li>💬 WhatsApp · …{{ whatsapp[-4:] }} <small>(lo ha activado el administrador)</small></li></ul>
-        {% endif %}
-        <form method="post" class="cuenta-form">
-            <input type="hidden" name="accion" value="chats">
-            <label class="field">
-                <span>Tu id de Telegram (escribe al bot y te lo dirá)</span>
-                <input class="input" name="telegram" value="{{ telegram }}" inputmode="numeric" placeholder="123456789">
-            </label>
-            <div><button type="submit" class="btn btn-primary">Guardar</button></div>
-        </form>
-        <p class="card-text">Con Telegram puesto, si olvidas la contraseña el administrador te puede mandar ahí un enlace
+        <ul class="cuenta-chats">
+            <li>✈️ Telegram · {{ 'conectado' if telegram else 'sin conectar' }}</li>
+            {% if whatsapp %}<li>💬 WhatsApp · …{{ whatsapp[-4:] }} <small>(lo ha activado el administrador)</small></li>{% endif %}
+        </ul>
+        <p class="card-text">Con Telegram conectado, si olvidas la contraseña el administrador te puede mandar ahí un enlace
             para cambiarla.</p>
         {% endif %}
     </section>

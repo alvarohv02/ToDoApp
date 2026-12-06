@@ -1,0 +1,294 @@
+{% extends 'base.html' %}
+{% block titulo %}Conexiones{% endblock %}
+
+{% block contenido %}
+<div class="page" id="conexiones-app">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Tu cuenta</p>
+            <h1>Conexiones</h1>
+            <p class="page-subtitle">Conecta Telegram, tu Google Calendar y tu correo. Cada uno se configura aquí, paso a
+                paso, y solo afecta a tu cuenta.</p>
+        </div>
+    </header>
+
+    {% if mensaje %}<p class="aviso-ok" role="status">{{ mensaje }}</p>{% endif %}
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+    <nav class="conexion-resumen" aria-label="Estado de las conexiones">
+        <a href="#telegram" class="conexion-pastilla{% if telegram %} is-ok{% endif %}">✈️ Telegram
+            <span>{{ 'Conectado' if telegram else 'Sin conectar' }}</span></a>
+        <a href="#google" class="conexion-pastilla{% if google.configurado and not google.error %} is-ok{% elif google.error %} is-error{% endif %}">📅 Google Calendar
+            <span>{{ 'Con error' if google.error else ('Conectado' if google.configurado else 'Sin conectar') }}</span></a>
+        <a href="#correo" class="conexion-pastilla{% if correos %} is-ok{% endif %}{% if correos|selectattr('error')|list %} is-error{% endif %}">📧 Correo
+            <span>{% if correos %}{{ correos|length }} cuenta{{ 's' if correos|length > 1 }}{% else %}Sin conectar{% endif %}</span></a>
+    </nav>
+
+    {# --- Telegram ----------------------------------------------------------------------- #}
+    <section class="card conexion-card" id="telegram">
+        <h2 class="card-title">✈️ Telegram</h2>
+        <p class="card-text">Con el bot de Telegram apuntas tareas, eventos y recordatorios escribiendo o con notas de voz
+            («apunta comprar pan mañana», «¿qué tengo hoy?»), y te llegan los avisos y el resumen de cada mañana.</p>
+
+        {% if not bot and not telegram %}
+        <p class="alert">El bot de Telegram no está disponible ahora mismo. Vuelve a probar en un rato o avisa al
+            administrador.</p>
+        {% elif telegram %}
+        <p class="conexion-situacion is-ok">✅ Conectado{% if bot %} con <a href="https://t.me/{{ bot }}" target="_blank" rel="noopener">@{{ bot }}</a>{% endif %}.</p>
+        <p class="card-text">Escríbele lo que quieras: <em>«qué tengo esta semana»</em>, <em>«recuérdame mañana a las 10
+            llamar al médico»</em> o <em>/ayuda</em> para ver todo lo que entiende.</p>
+        <form method="post" action="/conectar#telegram" onsubmit="return confirm('¿Desconectar Telegram? El bot dejará de contestarte y de avisarte por ahí.')">
+            <input type="hidden" name="accion" value="telegram_quitar">
+            <button type="submit" class="btn btn-ghost">Desconectar Telegram</button>
+        </form>
+        {% elif codigo %}
+        <ol class="pasos">
+            <li class="is-hecho">Código preparado.</li>
+            <li><strong>Pulsa el botón</strong>: se abrirá el chat con el bot en Telegram.
+                <div class="pasos-accion">
+                    <a class="btn btn-primary" href="{{ enlace_telegram }}" target="_blank" rel="noopener">✈️ Abrir Telegram</a>
+                </div>
+            </li>
+            <li>En Telegram, pulsa <strong>Iniciar</strong> (o <em>Start</em>) abajo del todo. El bot te contestará
+                «✅ ¡Hecho!».</li>
+            <li>Vuelve aquí: esta página se actualiza sola en cuanto esté conectado.</li>
+        </ol>
+        <p class="conexion-esperando" data-telegram-esperando role="status">⏳ Esperando a que pulses Iniciar en Telegram…</p>
+        <details class="conexion-ayuda">
+            <summary>¿No se abre Telegram, o lo tienes en otro dispositivo?</summary>
+            <p>Busca <strong>@{{ bot }}</strong> en Telegram y mándale este mensaje:</p>
+            <p><code class="conexion-codigo">/start {{ codigo }}</code></p>
+            <p>El código caduca en {{ minutos_codigo }} minutos y sirve una sola vez.</p>
+        </details>
+        {% else %}
+        <ol class="pasos">
+            <li>Si no tienes Telegram, instálalo: <a href="https://telegram.org/apps" target="_blank" rel="noopener">telegram.org/apps</a>
+                (móvil u ordenador) y crea tu cuenta.</li>
+            <li>Pulsa <strong>Conectar con Telegram</strong> aquí abajo.</li>
+            <li>Se abrirá el chat con el bot: pulsa <strong>Iniciar</strong>. ¡Ya está!</li>
+        </ol>
+        <form method="post" action="/conectar#telegram">
+            <input type="hidden" name="accion" value="telegram_codigo">
+            <button type="submit" class="btn btn-primary">✈️ Conectar con Telegram</button>
+        </form>
+        {% endif %}
+    </section>
+
+    {# --- Google Calendar ---------------------------------------------------------------- #}
+    <section class="card conexion-card" id="google">
+        <h2 class="card-title">📅 Google Calendar</h2>
+        <p class="card-text">Tus eventos y tus tareas con fecha aparecen en tu Google Calendar (y en el calendario del
+            móvil, si usas Google). Lo que cambies allí vuelve aquí. Se crean unos calendarios propios («Mi Notion ·
+            Clases», «Mi Notion · Tareas»…): la app <strong>solo puede ver y tocar esos</strong>, nunca el resto de tu
+            Google Calendar.</p>
+
+        {% if google.configurado %}
+        {% if google.error %}
+        <p class="conexion-situacion is-error">⚠️ {{ google.error }}</p>
+        {% elif google.ultima %}
+        <p class="conexion-situacion is-ok">✅ Conectado. Última sincronización: {{ google.ultima[8:10] }}/{{ google.ultima[5:7] }} a las {{ google.ultima[11:16] }}
+            (se repite sola cada pocos minutos).</p>
+        {% else %}
+        <p class="conexion-situacion is-ok">✅ Conectado. Preparando tus calendarios… (tarda un par de minutos la primera vez)</p>
+        {% endif %}
+        <p class="card-text">En el iPhone: Ajustes → Calendario → Cuentas → añade tu cuenta de Google con «Calendarios» activado.
+            En Android, la app Google Calendar ya los muestra (si no, marca «Mi Notion» en el menú).</p>
+        {% if google_env %}
+        <p class="card-text"><small>Esta conexión está configurada en el servidor.</small></p>
+        {% else %}
+        <form method="post" action="/conectar#google" onsubmit="return confirm('¿Desconectar Google Calendar? Se deja de sincronizar; los calendarios «Mi Notion» se quedan en tu Google.')">
+            <input type="hidden" name="accion" value="google_quitar">
+            <button type="submit" class="btn btn-ghost">Desconectar Google Calendar</button>
+        </form>
+        {% endif %}
+        {% elif not google_disponible %}
+        <p class="conexion-situacion">⏸️ {% if usuario.es_admin %}Primero tienes que activar la app de Google: lo explica la
+            sección «App de Google» de más abajo.{% else %}El administrador todavía no ha activado la conexión con Google.
+            Pídeselo y vuelve luego.{% endif %}</p>
+        {% else %}
+        <ol class="pasos">
+            <li>Pulsa <strong>Conectar con Google</strong> y elige tu cuenta.</li>
+            <li>Si sale <em>«Google no ha verificado esta aplicación»</em>, es normal (es una app privada): pulsa
+                <strong>Configuración avanzada</strong> y después <strong>Ir a Mi Notion</strong>.</li>
+            <li>Si te pide elegir permisos, <strong>marca la casilla del calendario</strong> y pulsa <strong>Continuar</strong>.</li>
+            <li>Volverás aquí. En un par de minutos tendrás tus eventos en Google Calendar.</li>
+        </ol>
+        <a class="btn btn-primary" href="/google/conectar">📅 Conectar con Google</a>
+        {% endif %}
+    </section>
+
+    {# --- Correo ------------------------------------------------------------------------- #}
+    <section class="card conexion-card" id="correo">
+        <h2 class="card-title">📧 Correo</h2>
+        <p class="card-text">Ve tus correos sin leer en la web y en el bot («correos», «lee 2», «archiva 1»). Funciona con
+            Gmail (también el de la universidad, si es de Google), iCloud, Yahoo y casi cualquier correo con IMAP.</p>
+
+        {% if correos %}
+        <ul class="conexion-cuentas">
+            {% for cuenta in correos %}
+            <li>
+                <div>
+                    <strong>{{ cuenta.nombre }}</strong> <span>· {{ cuenta.usuario }}</span>
+                    <small class="{{ 'is-error' if cuenta.error }}">{% if cuenta.error %}⚠️ {{ cuenta.error }}{% elif cuenta.actualizado %}{{ cuenta.no_leidos }} sin leer{% else %}Mirando tus correos…{% endif %}</small>
+                </div>
+                {% if cuenta.desde_web %}
+                <form method="post" action="/conectar#correo" onsubmit="return confirm('¿Quitar {{ cuenta.usuario|e }}?')">
+                    <input type="hidden" name="accion" value="correo_quitar"><input type="hidden" name="cuenta" value="{{ cuenta.id }}">
+                    <button type="submit" class="btn btn-ghost">Quitar</button>
+                </form>
+                {% else %}
+                <small>Configurada en el servidor</small>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
+        {% if correos|length < max_correos %}
+        <details class="conexion-anadir" {% if not correos or error and request.form.get('accion') == 'correo_anadir' %}open{% endif %}>
+            <summary class="btn btn-soft">+ Añadir {{ 'otra cuenta' if correos else 'una cuenta de correo' }}</summary>
+
+            <p class="card-text">No se usa tu contraseña normal, sino una <strong>contraseña de aplicación</strong>: una clave
+                aparte que tu correo crea para que otra app pueda leerlo, y que puedes borrar cuando quieras. ¿Qué correo tienes?</p>
+            <div class="conexion-proveedores" role="radiogroup" aria-label="Tu correo">
+                {% for clave, texto in [('gmail', 'Gmail'), ('icloud', 'iCloud'), ('yahoo', 'Yahoo'), ('outlook', 'Outlook / Hotmail'), ('otro', 'Otro (universidad, trabajo…)')] %}
+                <label><input type="radio" name="proveedor" value="{{ clave }}" data-proveedor {% if loop.first %}checked{% endif %}> {{ texto }}</label>
+                {% endfor %}
+            </div>
+
+            <div class="conexion-guia" data-guia="gmail">
+                <ol class="pasos">
+                    <li>Tu cuenta de Google necesita la <strong>verificación en dos pasos</strong>. Actívala en
+                        <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">myaccount.google.com → Verificación en dos pasos</a>
+                        (si ya la tienes, sigue).</li>
+                    <li>Abre <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>,
+                        escribe «Mi Notion» como nombre y pulsa <strong>Crear</strong>.</li>
+                    <li>Google te enseña una clave de <strong>16 letras</strong>: cópiala y pégala aquí abajo (con o sin espacios).</li>
+                </ol>
+                <p class="card-text"><small>Correo de la universidad o del trabajo con Gmail: igual, entrando con esa cuenta. Si
+                    no te deja crear contraseñas de aplicación, es que tu centro no lo permite.</small></p>
+            </div>
+            <div class="conexion-guia" data-guia="icloud" hidden>
+                <ol class="pasos">
+                    <li>Entra en <a href="https://account.apple.com" target="_blank" rel="noopener">account.apple.com</a>
+                        → <strong>Inicio de sesión y seguridad</strong> → <strong>Contraseñas específicas de app</strong>.</li>
+                    <li>Pulsa <strong>+</strong>, escribe «Mi Notion» y créala.</li>
+                    <li>Copia la contraseña (xxxx-xxxx-xxxx-xxxx) y pégala aquí abajo con tu dirección @icloud.com.</li>
+                </ol>
+            </div>
+            <div class="conexion-guia" data-guia="yahoo" hidden>
+                <ol class="pasos">
+                    <li>Entra en <a href="https://login.yahoo.com/account/security" target="_blank" rel="noopener">login.yahoo.com/account/security</a>.</li>
+                    <li>Pulsa <strong>Generar contraseña de aplicación</strong>, escribe «Mi Notion» y créala.</li>
+                    <li>Cópiala y pégala aquí abajo.</li>
+                </ol>
+            </div>
+            <div class="conexion-guia" data-guia="outlook" hidden>
+                <p class="alert">Microsoft ya no deja que otras apps lean el correo de Outlook, Hotmail o Live con una
+                    contraseña. Lo que sí funciona: en Outlook, reenvía tu correo a un Gmail (Configuración → Correo →
+                    Reenvío) y conecta ese Gmail.</p>
+            </div>
+            <div class="conexion-guia" data-guia="otro" hidden>
+                <ol class="pasos">
+                    <li>Busca en la ayuda de tu correo «<strong>IMAP</strong>»: te dirá el <strong>servidor IMAP</strong>
+                        (algo como <code>imap.tucorreo.es</code>) y si hace falta una contraseña de aplicación.</li>
+                    <li>Si tu correo es de Google (aunque la dirección sea de tu universidad), elige <em>Gmail</em> arriba.</li>
+                    <li>Escribe aquí abajo tu dirección, la contraseña (de aplicación, si la pide) y el servidor.</li>
+                </ol>
+            </div>
+
+            <form method="post" action="/conectar#correo" class="cuenta-form conexion-form" data-form-correo>
+                <input type="hidden" name="accion" value="correo_anadir">
+                <label class="field">
+                    <span>Tu dirección de correo</span>
+                    <input class="input" type="email" name="direccion" required maxlength="120" autocomplete="email"
+                           value="{{ request.form.get('direccion', '') if error }}" placeholder="lucia@gmail.com">
+                </label>
+                <label class="field">
+                    <span>Contraseña de aplicación</span>
+                    <input class="input" type="password" name="clave" required maxlength="200" autocomplete="off"
+                           placeholder="abcd efgh ijkl mnop">
+                </label>
+                <label class="field" data-campo-servidor hidden>
+                    <span>Servidor IMAP</span>
+                    <input class="input" name="servidor" maxlength="120" autocapitalize="none" autocorrect="off" spellcheck="false"
+                           value="{{ request.form.get('servidor', '') if error }}" placeholder="imap.tucorreo.es">
+                </label>
+                <label class="field">
+                    <span>Nombre para reconocerla <small>(opcional)</small></span>
+                    <input class="input" name="nombre" maxlength="30" value="{{ request.form.get('nombre', '') if error }}"
+                           placeholder="Personal, Uni, Trabajo…">
+                </label>
+                <p class="card-text"><small>Antes de guardarla se comprueba que funciona. Se guarda cifrada y solo se usa para ver tus
+                    correos sin leer y, cuando tú lo pidas, marcarlos como leídos, archivarlos o borrarlos.</small></p>
+                <div><button type="submit" class="btn btn-primary">Conectar correo</button></div>
+            </form>
+        </details>
+        {% endif %}
+    </section>
+
+    {# --- App de Google (solo el administrador) ---------------------------------------- #}
+    {% if usuario.es_admin %}
+    <section class="card conexion-card" id="google-app">
+        <h2 class="card-title">🛠️ App de Google <small class="conexion-solo-admin">solo tú</small></h2>
+        {% if google_disponible %}
+        <p class="conexion-situacion is-ok">✅ Activada (ID de cliente …{{ app_google_id[-30:] }}). Cualquiera puede conectar su
+            Google Calendar.</p>
+        {% else %}
+        <p class="card-text">Para que cada uno pueda conectar su Google Calendar, Google pide una «app» con tu cuenta. Se hace
+            una vez, en unos 10 minutos, y no hay que tocar el servidor.</p>
+        {% endif %}
+        {% if not redirect_google.startswith('https://') %}
+        <p class="alert">Google solo acepta direcciones con https://. Pon <code>URL_PUBLICA=https://…</code> en el .env (la
+            dirección pública de la web) para que la dirección de vuelta de abajo sea la correcta.</p>
+        {% endif %}
+        <details class="conexion-ayuda" {% if not google_disponible %}open{% endif %}>
+            <summary>{{ 'Cómo cambiarla' if google_disponible else 'Cómo activarla, paso a paso' }}</summary>
+            <ol class="pasos">
+                <li>Entra en <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>
+                    con tu cuenta de Google. Arriba, elige el proyecto que ya usas para Mi Notion (o crea uno nuevo).</li>
+                <li>Menú → <strong>APIs y servicios</strong> → <strong>Biblioteca</strong>: busca <em>Google Calendar API</em>
+                    y pulsa <strong>Habilitar</strong> (si ya lo está, sigue).</li>
+                <li>Menú → <strong>Google Auth Platform</strong> (antes «Pantalla de consentimiento de OAuth»). Si no está
+                    configurada: tipo <strong>Externo</strong>, nombre «Mi Notion» y tu correo.
+                    <ul>
+                        <li>En <strong>Acceso a los datos</strong> → <strong>Añadir o quitar permisos</strong>, añade
+                            <code>https://www.googleapis.com/auth/calendar.app.created</code>.</li>
+                        <li>En <strong>Público</strong>, pulsa <strong>Publicar aplicación</strong> (pasa a «En producción»).
+                            <em>Importante</em>: en modo «Prueba» solo entran los correos que añadas a mano como usuarios de
+                            prueba y el permiso caduca cada 7 días. No hace falta pedir la verificación a Google: la gente
+                            verá el aviso de «app no verificada», que se salta como explica la sección de Google Calendar.</li>
+                    </ul>
+                </li>
+                <li>En <strong>Clientes</strong> (o «Credenciales») → <strong>Crear cliente</strong> → tipo
+                    <strong>Aplicación web</strong>, nombre «Mi Notion web». En <strong>URIs de redireccionamiento
+                    autorizados</strong> añade exactamente esta:
+                    <div class="conexion-copiar">
+                        <code data-copiar-texto>{{ redirect_google }}</code>
+                        <button type="button" class="btn btn-soft" data-copiar>Copiar</button>
+                    </div>
+                </li>
+                <li>Pulsa <strong>Crear</strong>: te enseña el <strong>ID de cliente</strong> y el <strong>secreto de cliente</strong>.
+                    Pégalos aquí y guarda.</li>
+            </ol>
+            <form method="post" action="/conectar#google-app" class="cuenta-form conexion-form">
+                <input type="hidden" name="accion" value="google_app">
+                <label class="field">
+                    <span>ID de cliente</span>
+                    <input class="input" name="client_id" required maxlength="200" autocomplete="off" spellcheck="false"
+                           placeholder="123456-abc.apps.googleusercontent.com">
+                </label>
+                <label class="field">
+                    <span>Secreto de cliente</span>
+                    <input class="input" type="password" name="client_secret" required maxlength="100" autocomplete="off"
+                           placeholder="GOCSPX-…">
+                </label>
+                <p class="card-text"><small>El secreto se guarda cifrado. Si ya tenías Google Calendar conectado desde el
+                    servidor, sigue funcionando igual.</small></p>
+                <div><button type="submit" class="btn btn-primary">Guardar app de Google</button></div>
+            </form>
+        </details>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

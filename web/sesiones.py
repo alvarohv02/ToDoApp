@@ -45,8 +45,9 @@ BLOQUEO = 15 * 60  # segundos
 # Rutas que se pueden ver sin iniciar sesión
 PUBLICAS = {'sesiones.login', 'sesiones.registro', 'sesiones.restablecer', 'static', 'manifiesto', 'service_worker', 'legal_inicio', 'legal_privacidad'}
 BLUEPRINTS_PUBLICOS = {'whatsapp'}  # el webhook de Meta tiene su propia verificación
-SOLO_ADMIN_API = ('/api/correos', '/api/conexiones', '/api/google')
-SOLO_ADMIN_PAGINAS = ('/correos',)
+# Cada uno conecta su correo y su Google en Conexiones: ya no queda nada solo para el administrador
+SOLO_ADMIN_API = ()
+SOLO_ADMIN_PAGINAS = ()
 MAX_REGISTROS_IP = 3  # registros por hora desde una misma IP
 MAX_PENDIENTES = 20  # solicitudes sin revisar a la vez (para que nadie llene la base de datos)
 RESTABLECER_MINUTOS = 60  # lo que dura el enlace para poner una contraseña nueva

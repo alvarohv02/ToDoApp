@@ -317,6 +317,77 @@ def init_db():
         columnas = {fila['name'] for fila in connection.execute('PRAGMA table_info(google_vinculos)')}
         if 'cal' not in columnas:
             connection.execute("ALTER TABLE google_vinculos ADD COLUMN cal TEXT NOT NULL DEFAULT 'Otro'")
+        # Cada usuario conecta su propia cuenta de Google: los vínculos son de cada uno. Los de antes
+        # (cuando solo el administrador tenía Google) pasan a ser suyos. 0 = aún sin administrador
+        admin = connection.execute('SELECT MIN(id) FROM usuarios WHERE es_admin = 1').fetchone()[0]
+        if 'usuario_id' not in columnas:
+            connection.execute(
+                '''
+                CREATE TABLE google_vinculos_nueva (
+                    usuario_id INTEGER NOT NULL,
+                    tipo TEXT NOT NULL,
+                    local_id TEXT NOT NULL,
+                    google_id TEXT NOT NULL,
+                    firma TEXT NOT NULL,
+                    google_updated TEXT NOT NULL,
+                    cal TEXT NOT NULL DEFAULT 'Otro',
+                    PRIMARY KEY (usuario_id, tipo, local_id),
+                    UNIQUE (usuario_id, google_id)
+                )
+                '''
+            )
+            connection.execute('INSERT INTO google_vinculos_nueva (usuario_id, tipo, local_id, google_id, firma, '
+                               'google_updated, cal) SELECT ?, tipo, local_id, google_id, firma, google_updated, cal '
+                               'FROM google_vinculos', (admin or 0,))
+            connection.execute('DROP TABLE google_vinculos')
+            connection.execute('ALTER TABLE google_vinculos_nueva RENAME TO google_vinculos')
+        if admin:
+            connection.execute('UPDATE google_vinculos SET usuario_id = ? WHERE usuario_id = 0', (admin,))
+            # Los calendarios y puntos de sincronización de antes ("google_cal:Clase") también son suyos
+            for fila in connection.execute("SELECT clave FROM ajustes WHERE (clave LIKE 'google_cal:%' "
+                                           "OR clave LIKE 'google_sync_token:%') AND clave NOT LIKE '%:%:%'").fetchall():
+                prefijo, clave = fila['clave'].split(':', 1)
+                connection.execute('UPDATE OR IGNORE ajustes SET clave = ? WHERE clave = ?',
+                                   (f'{prefijo}:{admin}:{clave}', fila['clave']))
+
+        # Cuentas de correo que cada usuario conecta desde la web (las del .env son del administrador).
+        # La contraseña de aplicación va cifrada (ver cifrado.py)
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS correo_cuentas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                nombre TEXT NOT NULL,
+                direccion TEXT NOT NULL,
+                clave_cifrada TEXT NOT NULL,
+                servidor TEXT NOT NULL,
+                puerto INTEGER NOT NULL DEFAULT 993,
+                creado_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            '''
+        )
+        # Permiso de Google Calendar de cada usuario (el token de renovación va cifrado). client_id: la
+        # app de Google con la que se dio (el token solo sirve con ella)
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS google_cuentas (
+                usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+                client_id TEXT NOT NULL,
+                token_cifrado TEXT NOT NULL,
+                conectado_en TEXT NOT NULL
+            )
+            '''
+        )
+        # Códigos de un solo uso para conectar Telegram con un botón (t.me/bot?start=CÓDIGO)
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS telegram_codigos (
+                codigo_hash TEXT PRIMARY KEY,
+                usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                caduca TEXT NOT NULL
+            )
+            '''
+        )
 
         # Pregunta pendiente ("¿cuál de estas?") a la espera de que el usuario elija
         connection.execute(
@@ -1272,42 +1343,134 @@ def guardar_ajuste(clave, valor):
         connection.commit()
 
 
+# Los vínculos con Google son del usuario actual: cada uno sincroniza con su propia cuenta
+
+def dueno_google():
+    """Usuario cuya sincronización con Google se está haciendo (0 si aún no hay usuarios)."""
+    return id_dueno() or 0
+
+
 def vinculos(tipo=None):
     with get_db_connection() as connection:
         if tipo:
-            rows = connection.execute('SELECT * FROM google_vinculos WHERE tipo = ?', (tipo,)).fetchall()
+            rows = connection.execute('SELECT * FROM google_vinculos WHERE usuario_id = ? AND tipo = ?',
+                                      (dueno_google(), tipo)).fetchall()
         else:
-            rows = connection.execute('SELECT * FROM google_vinculos').fetchall()
+            rows = connection.execute('SELECT * FROM google_vinculos WHERE usuario_id = ?', (dueno_google(),)).fetchall()
     return [dict(row) for row in rows]
 
 
 def vinculo_por_google(google_id):
     with get_db_connection() as connection:
-        row = connection.execute('SELECT * FROM google_vinculos WHERE google_id = ?', (google_id,)).fetchone()
+        row = connection.execute('SELECT * FROM google_vinculos WHERE usuario_id = ? AND google_id = ?',
+                                 (dueno_google(), google_id)).fetchone()
     return dict(row) if row else None
 
 
 def guardar_vinculo(tipo, local_id, google_id, firma, google_updated, cal=None):
     """Guarda el vínculo. Sin `cal` se conserva el calendario que ya tuviera (o 'Otro')."""
+    usuario_id = dueno_google()
     with get_db_connection() as connection:
         if cal is None:
-            fila = connection.execute('SELECT cal FROM google_vinculos WHERE google_id = ? OR (tipo = ? AND local_id = ?)',
-                                      (google_id, tipo, str(local_id))).fetchone()
+            fila = connection.execute('SELECT cal FROM google_vinculos WHERE usuario_id = ? AND '
+                                      '(google_id = ? OR (tipo = ? AND local_id = ?))',
+                                      (usuario_id, google_id, tipo, str(local_id))).fetchone()
             cal = fila['cal'] if fila else 'Otro'
-        connection.execute('DELETE FROM google_vinculos WHERE google_id = ? AND NOT (tipo = ? AND local_id = ?)',
-                           (google_id, tipo, str(local_id)))
+        connection.execute('DELETE FROM google_vinculos WHERE usuario_id = ? AND google_id = ? AND NOT (tipo = ? AND local_id = ?)',
+                           (usuario_id, google_id, tipo, str(local_id)))
         connection.execute(
-            'INSERT OR REPLACE INTO google_vinculos (tipo, local_id, google_id, firma, google_updated, cal) '
-            'VALUES (?, ?, ?, ?, ?, ?)',
-            (tipo, str(local_id), google_id, firma, google_updated, cal),
+            'INSERT OR REPLACE INTO google_vinculos (usuario_id, tipo, local_id, google_id, firma, google_updated, cal) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (usuario_id, tipo, str(local_id), google_id, firma, google_updated, cal),
         )
         connection.commit()
 
 
 def borrar_vinculo(tipo, local_id):
     with get_db_connection() as connection:
-        connection.execute('DELETE FROM google_vinculos WHERE tipo = ? AND local_id = ?', (tipo, str(local_id)))
+        connection.execute('DELETE FROM google_vinculos WHERE usuario_id = ? AND tipo = ? AND local_id = ?',
+                           (dueno_google(), tipo, str(local_id)))
         connection.commit()
+
+
+def olvidar_google(usuario_id):
+    """Quita el permiso de Google de un usuario con todo lo de su sincronización (vínculos y calendarios)."""
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM google_cuentas WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM google_vinculos WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM ajustes WHERE clave LIKE ? OR clave LIKE ?',
+                           (f'google_cal:{usuario_id}:%', f'google_sync_token:{usuario_id}:%'))
+        connection.commit()
+
+
+def guardar_google(usuario_id, client_id, token_cifrado):
+    with get_db_connection() as connection:
+        connection.execute('INSERT OR REPLACE INTO google_cuentas (usuario_id, client_id, token_cifrado, conectado_en) '
+                           'VALUES (?, ?, ?, ?)', (usuario_id, client_id, token_cifrado,
+                                                   datetime.now().isoformat(timespec='seconds')))
+        connection.commit()
+
+
+def google_de(usuario_id):
+    with get_db_connection() as connection:
+        fila = connection.execute('SELECT * FROM google_cuentas WHERE usuario_id = ?', (usuario_id,)).fetchone()
+    return dict(fila) if fila else None
+
+
+def usuarios_con_google():
+    with get_db_connection() as connection:
+        return [f[0] for f in connection.execute('SELECT usuario_id FROM google_cuentas')]
+
+
+# --- Cuentas de correo de cada usuario --------------------------------------------------------
+
+def correo_cuentas(usuario_id=None):
+    """Las cuentas de un usuario (o de todos, con usuario_id=None), con la contraseña aún cifrada."""
+    with get_db_connection() as connection:
+        if usuario_id is None:
+            filas = connection.execute('SELECT * FROM correo_cuentas ORDER BY id').fetchall()
+        else:
+            filas = connection.execute('SELECT * FROM correo_cuentas WHERE usuario_id = ? ORDER BY id',
+                                       (usuario_id,)).fetchall()
+    return [dict(f) for f in filas]
+
+
+def crear_correo_cuenta(usuario_id, nombre, direccion, clave_cifrada, servidor, puerto=993):
+    with get_db_connection() as connection:
+        cursor = connection.execute(
+            'INSERT INTO correo_cuentas (usuario_id, nombre, direccion, clave_cifrada, servidor, puerto) '
+            'VALUES (?, ?, ?, ?, ?, ?)', (usuario_id, nombre, direccion, clave_cifrada, servidor, puerto))
+        connection.commit()
+    return cursor.lastrowid
+
+
+def borrar_correo_cuenta(usuario_id, cuenta_id):
+    """True si se ha borrado (solo puede borrar las suyas)."""
+    with get_db_connection() as connection:
+        cursor = connection.execute('DELETE FROM correo_cuentas WHERE id = ? AND usuario_id = ?', (cuenta_id, usuario_id))
+        connection.commit()
+    return cursor.rowcount > 0
+
+
+# --- Conectar Telegram con un botón -----------------------------------------------------------
+
+def crear_codigo_telegram(usuario_id, codigo_hash, caduca):
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM telegram_codigos WHERE usuario_id = ? OR caduca < ?',
+                           (usuario_id, datetime.now().isoformat(timespec='seconds')))
+        connection.execute('INSERT INTO telegram_codigos (codigo_hash, usuario_id, caduca) VALUES (?, ?, ?)',
+                           (codigo_hash, usuario_id, caduca.isoformat(timespec='seconds')))
+        connection.commit()
+
+
+def usar_codigo_telegram(codigo_hash):
+    """El usuario de un código que no ha caducado (y lo gasta), o None."""
+    with get_db_connection() as connection:
+        fila = connection.execute('SELECT usuario_id FROM telegram_codigos WHERE codigo_hash = ? AND caduca > ?',
+                                  (codigo_hash, datetime.now().isoformat(timespec='seconds'))).fetchone()
+        connection.execute('DELETE FROM telegram_codigos WHERE codigo_hash = ?', (codigo_hash,))
+        connection.commit()
+    return obtener_usuario(fila[0]) if fila else None
 
 
 def excepciones_de(evento_id):
@@ -1598,6 +1761,7 @@ def borrar_usuario(usuario_id):
         return
     for grupo in grupos_de(usuario_id, estado=None):
         salir_de_grupo(grupo['id'], usuario_id)
+    olvidar_google(usuario_id)
     with get_db_connection() as connection:
         eventos = [(f[0],) for f in connection.execute(
             'SELECT id FROM eventos WHERE usuario_id = ? AND grupo_id IS NULL', (usuario_id,))]
@@ -1615,6 +1779,8 @@ def borrar_usuario(usuario_id):
         connection.execute('DELETE FROM tarea_carpetas WHERE tarea_id NOT IN (SELECT id FROM tareas)')
         connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ?', (usuario_id,))
         connection.execute('DELETE FROM notificaciones WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM correo_cuentas WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM telegram_codigos WHERE usuario_id = ?', (usuario_id,))
         connection.execute('DELETE FROM usuarios WHERE id = ?', (usuario_id,))
         connection.commit()
 

@@ -2070,7 +2070,11 @@ async function renderizarInicio() {
   const totalCorreos = cuentas.reduce((suma, c) => suma + c.no_leidos, 0);
   raiz.querySelector('[data-inicio-correos-enlace]').textContent = totalCorreos ? `Ver todos (${totalCorreos}) →` : 'Ver todos →';
   if (!cuentas.length) {
-    rellenarLista(listaCorreos, [], 'Aún no hay cuentas de correo conectadas (ver deploy/INSTALAR.md).');
+    const sinCorreo = crear('li', 'empty-state');
+    const enlaceConectar = crear('a', '', 'Conecta tu correo →');
+    enlaceConectar.href = '/conectar#correo';
+    sinCorreo.append('Aún no has conectado ningún correo. ', enlaceConectar);
+    listaCorreos.replaceChildren(sinCorreo);
   } else {
     const filas = correos.correos.slice(0, 5).map((c) => {
       const fila = filaCorreo(c, hoyClave, cuentas.length > 1);
@@ -2091,8 +2095,9 @@ async function renderizarInicio() {
         !google.configurado ? 'apagado' : google.error ? 'error' : 'ok'),
       ...conexiones.correos.map((c) => chipConexion('📧', c.nombre,
         c.error ? c.error : `${c.usuario} · ${c.no_leidos} sin leer`, c.error ? 'error' : 'ok')),
-      chipConexion('✈️', 'Telegram', conexiones.telegram ? 'Bot activo' : 'Sin conectar', conexiones.telegram ? 'ok' : 'apagado'),
-      chipConexion('💬', 'WhatsApp', conexiones.whatsapp ? 'Bot activo' : 'Sin conectar', conexiones.whatsapp ? 'ok' : 'apagado')
+      chipConexion('✈️', 'Telegram', conexiones.telegram ? 'Conectado' : 'Sin conectar', conexiones.telegram ? 'ok' : 'apagado'),
+      // WhatsApp solo para quien lo tiene (lo activa el administrador)
+      ...(conexiones.whatsapp === null ? [] : [chipConexion('💬', 'WhatsApp', conexiones.whatsapp ? 'Bot activo' : 'Sin conectar', conexiones.whatsapp ? 'ok' : 'apagado')])
     ];
     if (!conexiones.correos.length) {
       chips.splice(1, 0, chipConexion('📧', 'Correo', 'Sin conectar', 'apagado'));
@@ -3449,7 +3454,7 @@ function iniciarAppInstalable() {
 // --- Notificaciones (la campana) ------------------------------------------------------------
 
 const API_NOTIFICACIONES = '/api/notificaciones';
-const ICONO_NOTIFICACION = { inicio_sesion: '🔐' };
+const ICONO_NOTIFICACION = { inicio_sesion: '🔐', telegram: '✈️', google: '📅' };
 const CADA_CUANTO_NOTIFICACIONES = 60 * 1000;
 
 // "2026-12-06T14:03:00" -> "hace 5 min", "hoy a las 14:03", "ayer a las 9:10", "03/12 a las 10:00"
@@ -3600,11 +3605,69 @@ function iniciarNotificaciones() {
   document.addEventListener('visibilitychange', comprobar);
 }
 
+// --- Página Conexiones ----------------------------------------------------------------------
+
+function iniciarConexiones() {
+  const raiz = document.querySelector('#conexiones-app');
+  if (!raiz) return;
+
+  // Correo: las instrucciones del proveedor elegido; el servidor solo hace falta en «Otro»
+  const formCorreo = raiz.querySelector('[data-form-correo]');
+  const campoServidor = raiz.querySelector('[data-campo-servidor]');
+  function elegirProveedor() {
+    const elegido = (raiz.querySelector('[data-proveedor]:checked') || {}).value || 'gmail';
+    raiz.querySelectorAll('[data-guia]').forEach((guia) => { guia.hidden = guia.dataset.guia !== elegido; });
+    if (formCorreo) formCorreo.hidden = elegido === 'outlook';
+    if (campoServidor) {
+      const conServidor = elegido === 'otro' || Boolean(campoServidor.querySelector('input').value);
+      campoServidor.hidden = !conServidor;
+      campoServidor.querySelector('input').required = elegido === 'otro';
+    }
+  }
+  raiz.querySelectorAll('[data-proveedor]').forEach((radio) => radio.addEventListener('change', elegirProveedor));
+  elegirProveedor();
+
+  // Copiar la dirección de vuelta de Google
+  raiz.querySelectorAll('[data-copiar]').forEach((boton) => boton.addEventListener('click', async () => {
+    const texto = boton.parentElement.querySelector('[data-copiar-texto]').textContent.trim();
+    try {
+      await navigator.clipboard.writeText(texto);
+      boton.textContent = '✓ Copiada';
+    } catch (error) {
+      window.getSelection().selectAllChildren(boton.parentElement.querySelector('[data-copiar-texto]'));
+      boton.textContent = 'Cópiala (ya está seleccionada)';
+    }
+    setTimeout(() => { boton.textContent = 'Copiar'; }, 2500);
+  }));
+
+  // Telegram: en cuanto se pulsa «Iniciar» en el bot, la página lo nota y se recarga
+  const esperando = raiz.querySelector('[data-telegram-esperando]');
+  if (esperando) {
+    const inicio = Date.now();
+    const vigilar = setInterval(async () => {
+      if (Date.now() - inicio > 10 * 60 * 1000) {
+        clearInterval(vigilar);
+        esperando.textContent = 'El código ha caducado: vuelve a pulsar «Conectar con Telegram».';
+        return;
+      }
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const respuesta = await fetch('/api/conectar/telegram');
+        if (respuesta.ok && (await respuesta.json()).conectado) {
+          clearInterval(vigilar);
+          window.location.assign('/conectar?hecho=telegram_ok#telegram');
+        }
+      } catch (error) { /* sin conexión: se vuelve a mirar en un momento */ }
+    }, 3000);
+  }
+}
+
 function iniciarAplicacion() {
   vigilarSesion();
   iniciarAppInstalable();
   iniciarTema();
   iniciarNotificaciones();
+  iniciarConexiones();
   renderizarInicio();
   renderizarVistaTareas();
   renderizarCalendario();

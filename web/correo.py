@@ -1,11 +1,15 @@
 """Correo por IMAP (Gmail, universidad, trabajo...): ver los no leídos y ordenarlos.
 
-Cada cuenta se configura en el .env (ver .env.example): CORREO_CUENTAS=personal,uni y, por cada una,
-CORREO_PERSONAL_USUARIO, CORREO_PERSONAL_CLAVE (contraseña de aplicación) y, si no es Gmail,
-CORREO_PERSONAL_SERVIDOR. Cada CORREO_MINUTOS se miran los no leídos de la bandeja de entrada (solo
-las cabeceras, sin marcarlos como leídos); abrir, marcar como leído, archivar o borrar se hace al momento.
+Cada usuario conecta sus cuentas desde la web (página Conexiones): dirección, contraseña de aplicación
+(se comprueba antes de guardarla y se guarda cifrada) y, si no es un correo conocido, el servidor IMAP.
+Las del .env (CORREO_CUENTAS=personal,uni con CORREO_PERSONAL_USUARIO, _CLAVE, _SERVIDOR...) siguen
+funcionando y son del administrador. Cada uno ve solo las suyas.
+
+Cada CORREO_MINUTOS se miran los no leídos de la bandeja de entrada de todas las cuentas (solo las
+cabeceras, sin marcarlos como leídos); abrir, marcar como leído, archivar o borrar se hace al momento.
 """
 import base64
+import ipaddress
 from datetime import datetime
 from email import message_from_bytes
 from email.header import decode_header, make_header
@@ -20,6 +24,8 @@ import ssl
 import threading
 import time
 
+import cifrado
+import db
 from db import DatosNoValidos
 
 log = logging.getLogger(__name__)
@@ -39,8 +45,54 @@ _cerrojo = threading.Lock()
 
 # --- Cuentas -----------------------------------------------------------------------------
 
-def cuentas():
-    """Cuentas configuradas en el .env (con la contraseña: no sacar de este módulo)."""
+MAX_CUENTAS = 5  # por usuario
+
+# Servidor IMAP de los correos más comunes (el resto lo escribe el usuario)
+SERVIDORES = {
+    ('gmail.com', 'googlemail.com'): 'imap.gmail.com',
+    ('icloud.com', 'me.com', 'mac.com'): 'imap.mail.me.com',
+    ('yahoo.com', 'yahoo.es', 'ymail.com'): 'imap.mail.yahoo.com',
+    ('gmx.com', 'gmx.es', 'gmx.net'): 'imap.gmx.com',
+}
+# Microsoft ya no deja entrar por IMAP con contraseña (ni de aplicación) en sus correos personales
+MICROSOFT = ('outlook.com', 'outlook.es', 'hotmail.com', 'hotmail.es', 'live.com', 'live.es', 'msn.com')
+
+
+def servidor_conocido(direccion):
+    dominio = (direccion or '').rsplit('@', 1)[-1].strip().lower()
+    return next((servidor for dominios, servidor in SERVIDORES.items() if dominio in dominios), '')
+
+
+def _de_la_base(fila):
+    return {
+        'id': f'c{fila["id"]}',
+        'nombre': fila['nombre'],
+        'usuario': fila['direccion'],
+        'clave': cifrado.descifrar(fila['clave_cifrada']),
+        'servidor': fila['servidor'],
+        'ip': '',
+        'puerto': fila['puerto'],
+        'usuario_id': fila['usuario_id'],
+    }
+
+
+def cuentas(usuario_id=None):
+    """Cuentas del usuario actual (o de usuario_id), con la contraseña: no sacar de este módulo.
+
+    Las del .env son del administrador principal.
+    """
+    usuario_id = usuario_id or db.id_dueno()
+    del_env = _cuentas_del_env() if usuario_id and usuario_id == db.id_admin_principal() else []
+    return del_env + [_de_la_base(f) for f in db.correo_cuentas(usuario_id)]
+
+
+def todas_las_cuentas():
+    """Las de todos los usuarios (para la revisión en segundo plano)."""
+    return _cuentas_del_env() + [_de_la_base(f) for f in db.correo_cuentas()]
+
+
+def _cuentas_del_env():
+    """Cuentas configuradas en el .env (del administrador)."""
     lista = []
     for ident in (c.strip().lower() for c in os.getenv('CORREO_CUENTAS', '').split(',')):
         if not ident:
@@ -60,12 +112,84 @@ def cuentas():
             # a la que dé el DNS; el certificado se sigue comprobando con el nombre de SERVIDOR
             'ip': os.getenv(clave + 'IP', '').strip(),
             'puerto': int(os.getenv(clave + 'PUERTO', '993') or 993),
+            'usuario_id': db.id_admin_principal(),
         })
     return lista
 
 
 def configurado():
+    """Si el usuario actual tiene alguna cuenta de correo."""
     return bool(cuentas())
+
+
+# --- Conectar y quitar cuentas desde la web -------------------------------------------------
+
+def _comprobar_servidor(servidor):
+    """Solo servidores de Internet: nada de la red de casa, Tailscale o el propio servidor."""
+    try:
+        ip_escrita = ipaddress.ip_address(servidor)
+    except ValueError:
+        ip_escrita = None  # es un nombre, no una IP: se comprueba abajo
+    if ip_escrita is not None and not ip_escrita.is_global:
+        raise DatosNoValidos('Ese servidor no está en Internet: solo se pueden conectar correos públicos')
+    if not re.fullmatch(r'(?i)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+', servidor or ''):
+        raise DatosNoValidos('El servidor IMAP no es válido (algo como imap.tucorreo.es)')
+    try:
+        direcciones = {info[4][0] for info in socket.getaddrinfo(servidor, 993, proto=socket.IPPROTO_TCP)}
+    except (OSError, UnicodeError):
+        raise DatosNoValidos(f'No encuentro el servidor {servidor}: revisa que esté bien escrito') from None
+    if not direcciones or not all(ipaddress.ip_address(ip.split('%')[0]).is_global for ip in direcciones):
+        raise DatosNoValidos('Ese servidor no está en Internet: solo se pueden conectar correos públicos')
+
+
+def anadir_cuenta(usuario_id, direccion, clave, servidor='', nombre=''):
+    """Comprueba que se puede entrar con esos datos y guarda la cuenta. Devuelve su resumen."""
+    direccion = (direccion or '').strip().lower()
+    clave = (clave or '').replace(' ', '')  # Google la muestra en grupos de 4
+    servidor = (servidor or '').strip().lower() or servidor_conocido(direccion)
+    nombre = (nombre or '').strip()[:30] or direccion.split('@')[0].capitalize()
+    if not re.fullmatch(r'[^@\s]{1,64}@[^@\s]+\.[^@\s]+', direccion) or len(direccion) > 120:
+        raise DatosNoValidos('Escribe tu dirección de correo completa (p. ej. lucia@gmail.com)')
+    if direccion.rsplit('@', 1)[1] in MICROSOFT:
+        raise DatosNoValidos('Outlook y Hotmail ya no dejan conectar su correo así (Microsoft quitó las contraseñas '
+                             'de aplicación para IMAP). Si reenvías ese correo a un Gmail, puedes conectar el Gmail.')
+    if not clave or len(clave) > 200:
+        raise DatosNoValidos('Falta la contraseña de aplicación')
+    if not servidor:
+        raise DatosNoValidos('No conozco el servidor de ese correo: escríbelo (lo pone en la ayuda de tu correo, '
+                             'suele ser imap.tudominio)')
+    if len(cuentas(usuario_id)) >= MAX_CUENTAS:
+        raise DatosNoValidos(f'Puedes tener como mucho {MAX_CUENTAS} cuentas de correo')
+    if any(c['usuario'].lower() == direccion for c in cuentas(usuario_id)):
+        raise DatosNoValidos('Esa cuenta ya está conectada')
+    _comprobar_servidor(servidor)
+
+    cuenta = {'id': 'nueva', 'nombre': nombre, 'usuario': direccion, 'clave': clave, 'servidor': servidor,
+              'ip': '', 'puerto': 993}
+    try:
+        _cerrar(_conectar(cuenta))
+    except DatosNoValidos:
+        raise
+    except Exception as error:
+        log.info('No se pudo conectar el correo de %s (%s): %s', direccion, servidor, error)
+        if _es_error_de_clave(error):
+            raise DatosNoValidos('El correo no acepta esa contraseña. Tiene que ser una contraseña de aplicación '
+                                 '(no la normal) y, en Gmail, con IMAP activado') from None
+        raise DatosNoValidos(f'No he podido conectar con {servidor}: {_mensaje_error(error)}') from None
+
+    nuevo_id = db.crear_correo_cuenta(usuario_id, nombre, direccion, cifrado.cifrar(clave), servidor)
+    guardada = _de_la_base(next(f for f in db.correo_cuentas(usuario_id) if f['id'] == nuevo_id))
+    threading.Thread(target=_revisar, args=(guardada,), daemon=True).start()  # sus no leídos, ya
+    return {'id': guardada['id'], 'nombre': nombre, 'usuario': direccion}
+
+
+def borrar_cuenta(usuario_id, ident):
+    """Quita una cuenta conectada desde la web (las del .env no). True si existía y era suya."""
+    if not re.fullmatch(r'c\d+', ident or '') or not db.borrar_correo_cuenta(usuario_id, int(ident[1:])):
+        return False
+    with _cerrojo:
+        estado.pop(ident, None)
+    return True
 
 
 def _cuenta(ident):
@@ -89,7 +213,7 @@ class _IMAPPorIP(imaplib.IMAP4_SSL):
 
 def _conectar(cuenta):
     if not (cuenta['usuario'] and cuenta['clave'] and cuenta['servidor']):
-        raise DatosNoValidos('Falta el usuario, la contraseña o el servidor en el .env')
+        raise DatosNoValidos('Falta la dirección, la contraseña o el servidor: vuelve a conectar la cuenta')
     # Siempre se comprueba el certificado (imaplib, por defecto, no lo hace)
     contexto = ssl.create_default_context()
     if cuenta['ip']:
@@ -164,33 +288,40 @@ def _es_error_de_clave(error):
     return isinstance(error, imaplib.IMAP4.error) and bool(re.search(r'(?i)auth|login|credential|password', str(error)))
 
 
+def _revisar(cuenta):
+    """Vuelve a mirar los no leídos de una cuenta."""
+    anterior = estado.get(cuenta['id'], {})
+    try:
+        total, correos = _no_leidos(cuenta)
+        nuevo = {'correos': correos, 'no_leidos': total, 'error': None}
+    except Exception as error:
+        log.warning('Correo %s: %s', cuenta['id'], error)
+        nuevo = {'correos': anterior.get('correos', []), 'no_leidos': anterior.get('no_leidos', 0),
+                 'error': _mensaje_error(error), 'clave_mala': _es_error_de_clave(error)}
+        if nuevo['clave_mala']:
+            nuevo['error'] += (' (no se reintenta solo: pulsa Actualizar o vuelve a conectarla en Conexiones con una '
+                               'contraseña de aplicación nueva)')
+    nuevo['actualizado'] = datetime.now().isoformat(timespec='seconds')
+    with _cerrojo:
+        estado[cuenta['id']] = nuevo
+
+
 def actualizar(automatico=False):
-    """Vuelve a mirar los no leídos de todas las cuentas.
+    """Vuelve a mirar los no leídos: de las cuentas del usuario actual o, en la revisión automática, de todas.
 
     En la revisión automática se saltan las cuentas cuya contraseña ha fallado: reintentar cada pocos
     minutos con una clave mala puede hacer que el servidor bloquee la cuenta. Se vuelven a probar al
-    pulsar «Actualizar», al preguntar al bot o al reiniciar (tras cambiar el .env).
+    pulsar «Actualizar», al preguntar al bot o al reiniciar.
     """
-    configuradas = cuentas()
+    configuradas = todas_las_cuentas() if automatico else cuentas()
     for cuenta in configuradas:
-        anterior = estado.get(cuenta['id'], {})
-        if automatico and anterior.get('clave_mala'):
+        if automatico and estado.get(cuenta['id'], {}).get('clave_mala'):
             continue
-        try:
-            total, correos = _no_leidos(cuenta)
-            nuevo = {'correos': correos, 'no_leidos': total, 'error': None}
-        except Exception as error:
-            log.warning('Correo %s: %s', cuenta['id'], error)
-            nuevo = {'correos': anterior.get('correos', []), 'no_leidos': anterior.get('no_leidos', 0),
-                     'error': _mensaje_error(error), 'clave_mala': _es_error_de_clave(error)}
-            if nuevo['clave_mala']:
-                nuevo['error'] += ' (no se reintenta solo: corrige el .env o pulsa Actualizar)'
-        nuevo['actualizado'] = datetime.now().isoformat(timespec='seconds')
+        _revisar(cuenta)
+    if automatico:
         with _cerrojo:
-            estado[cuenta['id']] = nuevo
-    with _cerrojo:
-        for ident in set(estado) - {c['id'] for c in configuradas}:
-            del estado[ident]
+            for ident in set(estado) - {c['id'] for c in configuradas}:
+                del estado[ident]
 
 
 def _mensaje_error(error):
@@ -207,18 +338,24 @@ def _mensaje_error(error):
 
 
 def resumen_cuentas():
-    """Estado de cada cuenta, sin datos sensibles (para la web y el bot)."""
+    """Estado de cada cuenta del usuario actual, sin datos sensibles (para la web y el bot).
+
+    desde_web: se puede quitar desde la web (las del .env, no).
+    """
+    suyas = cuentas()
     with _cerrojo:
         return [{'id': c['id'], 'nombre': c['nombre'], 'usuario': c['usuario'],
                  'no_leidos': estado.get(c['id'], {}).get('no_leidos', 0),
                  'error': estado.get(c['id'], {}).get('error'),
-                 'actualizado': estado.get(c['id'], {}).get('actualizado')} for c in cuentas()]
+                 'actualizado': estado.get(c['id'], {}).get('actualizado'),
+                 'desde_web': c['id'].startswith('c') and c['id'][1:].isdigit()} for c in suyas]
 
 
 def no_leidos():
-    """Todos los no leídos guardados, de más reciente a más antiguo."""
+    """Los no leídos guardados de las cuentas del usuario actual, de más reciente a más antiguo."""
+    suyas = {c['id'] for c in cuentas()}
     with _cerrojo:
-        todos = [c for datos in estado.values() for c in datos.get('correos', [])]
+        todos = [c for ident, datos in estado.items() if ident in suyas for c in datos.get('correos', [])]
     return sorted(todos, key=lambda c: c['fecha'], reverse=True)
 
 
@@ -420,7 +557,5 @@ def _bucle():
 
 
 def arrancar_en_segundo_plano():
-    if not configurado():
-        log.info('Sin cuentas de correo (CORREO_CUENTAS): no se revisa el correo')
-        return
+    # Siempre: aunque ahora no haya cuentas, cualquiera puede conectar una desde la web
     threading.Thread(target=_bucle, name='correo', daemon=True).start()

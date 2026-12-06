@@ -329,7 +329,28 @@ Para que los recordatorios lleguen siempre, crea una plantilla en Meta:
 Fuera de la ventana de 24 h, cada plantilla de utilidad puede tener coste según las tarifas de Meta.
 Por Telegram los recordatorios llegan siempre y gratis.
 
-## Sincronizar con Google Calendar (opcional)
+## Conexiones: cada uno configura lo suyo desde la web
+
+En la página **Conexiones** (menú lateral, o *Cuenta* → *Ir a Conexiones*) cada usuario conecta él
+solo, con instrucciones paso a paso y sin tocar el servidor:
+
+- **Telegram**: botón *Conectar con Telegram* → se abre el bot → *Iniciar*. Queda vinculado (y
+  comprobado que ese Telegram es suyo).
+- **Google Calendar**: botón *Conectar con Google*. Cada uno sincroniza lo suyo (y lo de sus grupos)
+  con su propia cuenta de Google. Antes, el administrador tiene que crear una vez la app de Google
+  de tipo *Aplicación web* y pegar su ID y su secreto en la misma página (sección *App de Google*,
+  con los pasos y la dirección de vuelta para copiar). Hace falta `URL_PUBLICA` en el `.env`.
+- **Correo**: dirección y contraseña de aplicación (Gmail, iCloud, Yahoo o cualquier IMAP público).
+  Se comprueba antes de guardarla.
+
+Las contraseñas de aplicación y los permisos de Google se guardan cifrados con la clave de
+`data/clave_cifrado` (se crea sola; o `CLAVE_CIFRADO` en el `.env`). Si se pierde, hay que volver a
+conectar las cuentas: inclúyela en las copias de seguridad.
+
+Lo configurado antes en el `.env` (Google y correos del administrador) sigue funcionando igual.
+Las secciones siguientes explican esa forma antigua, desde el servidor.
+
+## Sincronizar con Google Calendar desde el servidor (opcional)
 
 Los eventos y las tareas con fecha límite se copian a un calendario **"Mi Notion"** de tu cuenta de
 Google, y lo que crees, cambies o borres en ese calendario (por ejemplo desde el iPhone) vuelve a la web
@@ -381,7 +402,7 @@ Detalles:
 - Si cambias lo mismo en la web y en el móvil antes de que se sincronice, gana lo de la web.
 - Las repeticiones que la app no admite (diarias, varios días por semana en un solo evento...) no se importan.
 
-## Conectar el correo (opcional)
+## Conectar el correo desde el servidor (opcional)
 
 El panel de inicio, la página **Correos** y el bot («correos», «lee 2», «archiva 1»…) leen los no leídos
 de la bandeja de entrada por IMAP. Cada cuenta necesita una **contraseña de aplicación**: una clave aparte

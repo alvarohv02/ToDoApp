@@ -10,7 +10,13 @@ Cada elemento sincronizado tiene un vínculo (tipo, id local, id de Google) con:
   - firma: el contenido local tal y como se sincronizó por última vez -> detecta cambios locales;
   - google_updated: la marca 'updated' de Google -> detecta cambios en Google y descarta los ecos propios.
 Si algo cambia en los dos sitios entre dos sincronizaciones, gana la versión de la web.
+
+Cada usuario conecta su propia cuenta de Google desde la web (página Conexiones) y se sincroniza
+lo que él ve (lo suyo y lo de sus grupos). Para eso el administrador pega una vez, también en la web,
+el ID y el secreto de una app de Google de tipo "Aplicación web". El permiso que tenía el administrador
+en el .env (GOOGLE_CLIENT_ID, _SECRET y _REFRESH_TOKEN) sigue valiendo para él.
 """
+import base64
 from datetime import date, datetime, timedelta
 import hashlib
 import json
@@ -19,10 +25,11 @@ import os
 import re
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import requests
 
+import cifrado
 import db
 import eventos
 
@@ -30,6 +37,8 @@ log = logging.getLogger(__name__)
 
 API = 'https://www.googleapis.com/calendar/v3'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
+AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
+REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 SCOPE = 'https://www.googleapis.com/auth/calendar.app.created'
 ZONA = 'Europe/Madrid'
 # El iPhone colorea cada evento con el color de su calendario (no admite colores por evento),
@@ -49,36 +58,164 @@ COLOR_IMPORTANCIA = {'Alta': '6', 'Media': '5', 'Baja': '2'}
 PREFIJO_TAREA, PREFIJO_HECHA = '☑ ', '✅ '
 
 _cerrojo = threading.Lock()
-_token = {'valor': None, 'caduca': 0}
-estado = {'ultima': None, 'error': None, 'omitidos': 0}
+_tokens = {}   # usuario -> {'valor': access token, 'caduca': instante}
+_estados = {}  # usuario -> {'ultima', 'error', 'omitidos'}
 
 
 class GoogleError(Exception):
     def __init__(self, codigo, mensaje):
         super().__init__(f'{codigo}: {mensaje}')
         self.codigo = codigo
+        self.mensaje = mensaje
 
 
-def configurado():
-    return all(os.getenv(v) for v in ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN'))
+# --- Credenciales: la app de Google (del administrador) y el permiso de cada usuario ----------
+
+def app_web():
+    """(client_id, client_secret) de la app de Google para conectar desde la web, o None.
+
+    Es la que el administrador guarda en la página Conexiones (tipo "Aplicación web"). La del .env no
+    vale para esto: se creó como app de escritorio (deploy/autorizar_google.py) y Google no la deja
+    volver a una web.
+    """
+    client_id = db.leer_ajuste('google_app_client_id')
+    if client_id:
+        return client_id, cifrado.descifrar(db.leer_ajuste('google_app_secret', ''))
+    return None
+
+
+def guardar_app_web(client_id, client_secret):
+    client_id, client_secret = (client_id or '').strip(), (client_secret or '').strip()
+    if not re.fullmatch(r'[\w.-]+\.apps\.googleusercontent\.com', client_id):
+        raise db.DatosNoValidos('El ID de cliente acaba en .apps.googleusercontent.com: cópialo entero')
+    if not re.fullmatch(r'[\w-]{10,100}', client_secret):
+        raise db.DatosNoValidos('El secreto de cliente no parece correcto (suele empezar por GOCSPX-)')
+    db.guardar_ajuste('google_app_client_id', client_id)
+    db.guardar_ajuste('google_app_secret', cifrado.cifrar(client_secret))
+
+
+def _secreto_de(client_id):
+    app = app_web()
+    if app and app[0] == client_id:
+        return app[1]
+    if client_id == os.getenv('GOOGLE_CLIENT_ID'):
+        return os.getenv('GOOGLE_CLIENT_SECRET', '')
+    return ''
+
+
+def _credenciales(usuario_id):
+    """(client_id, client_secret, refresh_token) del usuario, o None si no ha conectado Google."""
+    fila = db.google_de(usuario_id) if usuario_id else None
+    if fila:
+        return fila['client_id'], _secreto_de(fila['client_id']), cifrado.descifrar(fila['token_cifrado'])
+    # El permiso del .env es del administrador principal (o de quien sea, si aún no hay usuarios)
+    del_env = [os.getenv(v) for v in ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN')]
+    if all(del_env) and (not usuario_id or usuario_id == db.id_admin_principal()):
+        return tuple(del_env)
+    return None
+
+
+def configurado(usuario_id=None):
+    """Si el usuario actual (o usuario_id) tiene Google Calendar conectado."""
+    return _credenciales(usuario_id or db.dueno_google()) is not None
+
+
+def desde_el_env(usuario_id):
+    """Si su permiso es el del .env (no se puede quitar desde la web)."""
+    return db.google_de(usuario_id) is None and configurado(usuario_id)
+
+
+def estado_de(usuario_id=None):
+    usuario_id = usuario_id or db.dueno_google()
+    return {'ultima': None, 'error': None, 'omitidos': 0, **_estados.get(usuario_id, {}),
+            'configurado': configurado(usuario_id)}
+
+
+def _estado():
+    return _estados.setdefault(db.dueno_google(), {'ultima': None, 'error': None, 'omitidos': 0})
+
+
+# --- Conectar desde la web (OAuth con PKCE) -------------------------------------------------
+
+def url_para_conectar(redirect_uri, estado_oauth, verificador):
+    client_id, _ = app_web()
+    reto = base64.urlsafe_b64encode(hashlib.sha256(verificador.encode()).digest()).rstrip(b'=').decode()
+    return AUTH_URL + '?' + urlencode({
+        'client_id': client_id,
+        'redirect_uri': redirect_uri,
+        'response_type': 'code',
+        'scope': SCOPE,
+        'access_type': 'offline',  # para tener un permiso permanente (refresh token)
+        'prompt': 'consent',
+        'include_granted_scopes': 'true',
+        'code_challenge': reto,
+        'code_challenge_method': 'S256',
+        'state': estado_oauth,
+    })
+
+
+def terminar_conexion(usuario_id, codigo, redirect_uri, verificador):
+    """Cambia el código que devuelve Google por el permiso permanente y lo guarda (cifrado)."""
+    client_id, client_secret = app_web()
+    r = requests.post(TOKEN_URL, timeout=20, data={
+        'client_id': client_id, 'client_secret': client_secret, 'code': codigo,
+        'redirect_uri': redirect_uri, 'grant_type': 'authorization_code', 'code_verifier': verificador,
+    })
+    if not r.ok:
+        log.warning('Google no ha dado el permiso: %s', r.text[:300])
+        raise GoogleError(r.status_code, 'Google no ha aceptado la conexión. Vuelve a probar.')
+    datos = r.json()
+    if SCOPE not in datos.get('scope', '').split():
+        raise GoogleError(403, 'Hay que marcar la casilla de permiso de Google Calendar. Vuelve a probar.')
+    if not datos.get('refresh_token'):
+        raise GoogleError(400, 'Google no ha dado un permiso permanente. Vuelve a probar.')
+    with _cerrojo:
+        # Una cuenta nueva empieza de cero: sus propios calendarios y vínculos
+        db.olvidar_google(usuario_id)
+        db.guardar_google(usuario_id, client_id, cifrado.cifrar(datos['refresh_token']))
+        _tokens[usuario_id] = {'valor': datos['access_token'], 'caduca': time.time() + datos.get('expires_in', 3600)}
+        _estados.pop(usuario_id, None)
+
+
+def desconectar(usuario_id):
+    """Retira el permiso en Google y olvida la sincronización (los calendarios se quedan en Google)."""
+    credenciales = _credenciales(usuario_id) if db.google_de(usuario_id) else None
+    if credenciales:
+        try:
+            requests.post(REVOKE_URL, timeout=10, data={'token': credenciales[2]})
+        except requests.RequestException as error:
+            log.warning('No se pudo retirar el permiso en Google (se olvida igualmente): %s', error)
+    with _cerrojo:
+        db.olvidar_google(usuario_id)
+        _tokens.pop(usuario_id, None)
+        _estados.pop(usuario_id, None)
 
 
 # --- Peticiones a Google ---------------------------------------------------------------
 
 def _access_token():
-    if _token['valor'] and time.time() < _token['caduca'] - 60:
-        return _token['valor']
+    usuario_id = db.dueno_google()
+    token = _tokens.get(usuario_id, {})
+    if token.get('valor') and time.time() < token['caduca'] - 60:
+        return token['valor']
+    credenciales = _credenciales(usuario_id)
+    if credenciales is None:
+        raise GoogleError(0, 'Google Calendar no está conectado')
+    client_id, client_secret, refresh_token = credenciales
     r = requests.post(TOKEN_URL, timeout=20, data={
-        'client_id': os.getenv('GOOGLE_CLIENT_ID'),
-        'client_secret': os.getenv('GOOGLE_CLIENT_SECRET'),
-        'refresh_token': os.getenv('GOOGLE_REFRESH_TOKEN'),
+        'client_id': client_id,
+        'client_secret': client_secret,
+        'refresh_token': refresh_token,
         'grant_type': 'refresh_token',
     })
     if not r.ok:
+        if 'invalid_grant' in r.text:
+            raise GoogleError(401, 'Google ha retirado el permiso (o ha caducado): vuelve a conectar Google Calendar '
+                                   'en Conexiones')
         raise GoogleError(r.status_code, f'No se pudo renovar el acceso a Google: {r.text[:200]}')
     datos = r.json()
-    _token.update(valor=datos['access_token'], caduca=time.time() + datos.get('expires_in', 3600))
-    return _token['valor']
+    _tokens[usuario_id] = {'valor': datos['access_token'], 'caduca': time.time() + datos.get('expires_in', 3600)}
+    return datos['access_token']
 
 
 def _peticion(metodo, ruta, **kwargs):
@@ -107,10 +244,11 @@ def _colorear(cal_id, color):
 def _calendarios():
     """{categoría: id del calendario de Google}. Crea los que falten; el antiguo "Mi Notion" pasa a ser "Otros"."""
     ids = {}
+    usuario_id = db.dueno_google()
     for clave, (nombre, color) in CALENDARIOS.items():
-        ajuste = f'google_cal:{clave}'
+        ajuste = f'google_cal:{usuario_id}:{clave}'
         cal_id = db.leer_ajuste(ajuste)
-        if not cal_id and clave == 'Otro':
+        if not cal_id and clave == 'Otro' and desde_el_env(usuario_id):
             cal_id = os.getenv('GOOGLE_CALENDAR_ID') or db.leer_ajuste('google_calendar_id')  # calendario antiguo
             if cal_id:
                 try:
@@ -371,7 +509,7 @@ def _aplicar_cambio(item, clave):
 
     datos, excepciones = leer_evento_google(item, categoria)
     if datos is None:
-        estado['omitidos'] += 1
+        _estado()['omitidos'] += 1
         log.info('Evento de Google con una repetición no compatible, se omite: %s', item.get('summary'))
         return
     datos = eventos.validar(datos)
@@ -394,7 +532,7 @@ def herramientas_crear(nombre, fecha, hora):
 
 def _traer_cambios(cal_id, clave):
     """Pide a Google lo que ha cambiado en un calendario desde la última vez (todo, la primera vez)."""
-    ajuste = f'google_sync_token:{clave}'
+    ajuste = f'google_sync_token:{db.dueno_google()}:{clave}'
     token = db.leer_ajuste(ajuste)
     # Sin filtros de fecha: Google solo da el punto de sincronización (nextSyncToken) en listados completos.
     # El calendario es solo de esta app, así que nunca es muy grande.
@@ -488,19 +626,44 @@ def _subir_cambios(ids):
 
 # --- Ciclo de sincronización -----------------------------------------------------------
 
-def sincronizar():
-    """Una vuelta completa: primero se traen los cambios de Google y luego se suben los de la app."""
-    if not configurado():
-        raise GoogleError(0, 'Google Calendar no está configurado')
-    # La cuenta de Google es del administrador: solo se sincronizan sus eventos, aunque lo pida otro
-    marca = db.usar_usuario(None)
+def sincronizar(usuario=None):
+    """Una vuelta completa del usuario actual (o de `usuario`): primero se traen los cambios de Google y
+    luego se suben los de la app. Se sincroniza lo que ve ese usuario: lo suyo y lo de sus grupos."""
+    marca = db.usar_usuario(usuario) if usuario else None
     try:
+        if not configurado():
+            raise GoogleError(0, 'Google Calendar no está conectado')
         return _sincronizar()
     finally:
-        db.soltar_usuario(marca)
+        if marca is not None:
+            db.soltar_usuario(marca)
+
+
+def _a_sincronizar():
+    """Usuarios activos con Google conectado (con el permiso del .env, el administrador principal).
+
+    Sin usuarios creados todavía, [None]: se sincroniza como antes, con el del .env.
+    """
+    if not db.hay_usuarios():
+        return [None] if configurado(0) else []
+    ids = set(db.usuarios_con_google())
+    admin = db.id_admin_principal()
+    if admin and configurado(admin):
+        ids.add(admin)
+    usuarios = [db.obtener_usuario(i) for i in sorted(ids)]
+    return [u for u in usuarios if u and u['estado'] == 'activo']
+
+
+def sincronizar_todos():
+    for usuario in _a_sincronizar():
+        try:
+            sincronizar(usuario)
+        except Exception:
+            pass  # ya está en su estado y en el log
 
 
 def _sincronizar():
+    estado = _estado()
     with _cerrojo:
         estado['omitidos'] = 0
         try:
@@ -515,16 +678,16 @@ def _sincronizar():
                 try:
                     _aplicar_cambio(item, clave)
                 except (ValueError, KeyError) as error:
-                    estado['omitidos'] += 1
+                    _estado()['omitidos'] += 1
                     log.warning('No se pudo aplicar un cambio de Google (%s): %s', item.get('summary'), error)
             _subir_cambios(ids)
             # Los puntos de sincronización se guardan al final: si algo falla, la próxima vuelta lo reintenta
             for clave, token in tokens.items():
                 if token:
-                    db.guardar_ajuste(f'google_sync_token:{clave}', token)
+                    db.guardar_ajuste(f'google_sync_token:{db.dueno_google()}:{clave}', token)
             estado.update(ultima=datetime.now().isoformat(timespec='seconds'), error=None)
         except (GoogleError, requests.RequestException) as error:
-            estado['error'] = str(error)
+            estado['error'] = error.mensaje if isinstance(error, GoogleError) else 'No se pudo conectar con Google'
             log.warning('Error sincronizando con Google Calendar: %s', error)
             raise
     return dict(estado)
@@ -533,15 +696,10 @@ def _sincronizar():
 def _bucle():
     log.info('Sincronización con Google Calendar cada %d s', INTERVALO)
     while True:
-        try:
-            sincronizar()
-        except Exception:
-            pass  # ya está en estado['error'] y en el log
+        sincronizar_todos()
         time.sleep(INTERVALO)
 
 
 def arrancar_en_segundo_plano():
-    if configurado():
-        threading.Thread(target=_bucle, name='google-calendar', daemon=True).start()
-    else:
-        log.info('Google Calendar sin configurar: no se sincroniza')
+    # Siempre: aunque ahora nadie lo tenga, cualquiera puede conectar su Google desde la web
+    threading.Thread(target=_bucle, name='google-calendar', daemon=True).start()
