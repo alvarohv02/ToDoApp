@@ -8,7 +8,7 @@
 // Estrategia "red primero, caché de respaldo": se intenta la red y, si falla o tarda más de ESPERA_RED,
 // se sirve lo guardado. Así una actualización del código llega en la siguiente carga sin tener que tocar
 // nada aquí, y con una conexión lenta la app abre igualmente (en vez de quedarse en blanco).
-const CACHE = 'mi-notion-v2';
+const CACHE = 'mi-notion-v3';
 const ESPERA_RED = 3500;  // milisegundos
 const TARDE = Symbol('tarde');
 // Las páginas no se precargan: dependen de la sesión. Se guardan al visitarlas.
@@ -44,7 +44,7 @@ self.addEventListener('fetch', (evento) => {
     const url = new URL(peticion.url);
     const esApi = url.origin === self.location.origin && url.pathname.startsWith('/api/');
     const esVue = url.hostname === 'unpkg.com';
-    const esSesion = ['/login', '/logout', '/cuenta'].includes(url.pathname);
+    const esSesion = ['/login', '/logout', '/cuenta', '/registro'].includes(url.pathname) || url.pathname.startsWith('/restablecer/');
     if (esApi || esSesion) return;
     if (url.origin !== self.location.origin && !esVue) return;
 

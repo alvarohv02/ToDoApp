@@ -3886,3 +3886,28 @@ html.cargando-datos .carga-datos {
     opacity: 0.8;
     border-left-style: dashed;
 }
+
+/* Cuenta (administrador): el WhatsApp de cada usuario, debajo de sus datos y botones */
+.cuenta-usuario-botones {
+    flex-wrap: wrap;
+}
+
+.cuenta-usuario-botones .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.cuenta-usuario-whatsapp {
+    flex-basis: 100%;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.cuenta-usuario-whatsapp summary {
+    cursor: pointer;
+}
+
+.cuenta-usuario-whatsapp form {
+    margin-top: 0.5rem;
+}
+

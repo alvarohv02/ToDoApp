@@ -31,8 +31,8 @@
             <h1>Solicitud enviada</h1>
             <p class="aviso-ok" role="status">Gracias, {{ datos.nombre }}. Tu cuenta <strong>{{ datos.usuario }}</strong>
                 está pendiente de que el administrador la apruebe.</p>
-            <p class="login-texto">Cuando la apruebe podrás entrar con tu usuario y tu contraseña{% if datos.whatsapp or datos.telegram %}
-                y usar el bot desde el chat que has indicado{% endif %}.</p>
+            <p class="login-texto">Cuando la apruebe podrás entrar con tu usuario y tu contraseña{% if datos.telegram %}
+                y usar el bot de Telegram{% endif %}.</p>
             <p class="login-cambio"><a href="/login">Ir a iniciar sesión</a></p>
             {% else %}
             <h1>Crear cuenta</h1>
@@ -61,18 +61,14 @@
                     <input class="input" type="password" name="repetida" required minlength="10" autocomplete="new-password">
                 </label>
 
-                <p class="registro-seccion">Bot de WhatsApp y Telegram <span>(opcional, se puede poner después)</span></p>
-                <label class="field">
-                    <span>Tu WhatsApp, con prefijo</span>
-                    <input class="input" name="whatsapp" value="{{ datos.whatsapp or '' }}" inputmode="tel"
-                           autocomplete="tel" placeholder="34600111222">
-                </label>
+                <p class="registro-seccion">Bot de Telegram <span>(opcional, se puede poner después)</span></p>
                 <label class="field">
                     <span>Tu id de Telegram</span>
                     <input class="input" name="telegram" value="{{ datos.telegram or '' }}" inputmode="numeric"
                            placeholder="123456789">
                 </label>
-                <p class="login-pie">Para saber tu id de Telegram, escribe cualquier cosa al bot y te lo dirá.</p>
+                <p class="login-pie">Para saber tu id de Telegram, escribe cualquier cosa al bot y te lo dirá. Con él
+                    podrás apuntar cosas desde Telegram y, si olvidas la contraseña, recibir ahí un enlace para cambiarla.</p>
                 <button type="submit" class="btn btn-primary">Crear cuenta</button>
             </form>
             <p class="login-cambio">¿Ya tienes cuenta? <a href="/login">Inicia sesión</a></p>

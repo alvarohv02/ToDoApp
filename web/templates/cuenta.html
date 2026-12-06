@@ -50,8 +50,9 @@
     </section>
 
     <section class="card cuenta-card">
-        <h2 class="card-title">Bot de WhatsApp y Telegram</h2>
-        <p class="card-text">Lo que apuntes desde estos chats (tareas, eventos, recordatorios) es tuyo, igual que en la web.</p>
+        <h2 class="card-title">{% if usuario.es_admin or whatsapp %}Bot de WhatsApp y Telegram{% else %}Bot de Telegram{% endif %}</h2>
+        <p class="card-text">Lo que apuntes desde {{ 'estos chats' if usuario.es_admin or whatsapp else 'Telegram' }} (tareas,
+            eventos, recordatorios) es tuyo, igual que en la web.</p>
         {% if usuario.es_admin %}
         <ul class="cuenta-chats">
             {% for chat in chats %}
@@ -83,19 +84,19 @@
         </div>
         {% endif %}
         {% else %}
+        {% if whatsapp %}
+        <ul class="cuenta-chats"><li>💬 WhatsApp · …{{ whatsapp[-4:] }} <small>(lo ha activado el administrador)</small></li></ul>
+        {% endif %}
         <form method="post" class="cuenta-form">
             <input type="hidden" name="accion" value="chats">
-            <label class="field">
-                <span>Tu WhatsApp, con prefijo</span>
-                <input class="input" name="whatsapp" value="{{ whatsapp }}" inputmode="tel" autocomplete="tel"
-                       placeholder="34600111222">
-            </label>
             <label class="field">
                 <span>Tu id de Telegram (escribe al bot y te lo dirá)</span>
                 <input class="input" name="telegram" value="{{ telegram }}" inputmode="numeric" placeholder="123456789">
             </label>
             <div><button type="submit" class="btn btn-primary">Guardar</button></div>
         </form>
+        <p class="card-text">Con Telegram puesto, si olvidas la contraseña el administrador te puede mandar ahí un enlace
+            para cambiarla.</p>
         {% endif %}
     </section>
 
@@ -192,6 +193,7 @@
                         <input type="hidden" name="accion" value="rechazar"><input type="hidden" name="id" value="{{ otro.id }}">
                         <button type="submit" class="btn btn-ghost">Rechazar</button></form>
                 </div>
+                {% include '_whatsapp_usuario.html' %}
             </li>
             {% endfor %}
         </ul>
@@ -199,7 +201,9 @@
         <p class="card-text">No hay solicitudes pendientes. Quien quiera una cuenta puede crearla en <code>/registro</code>.</p>
         {% endif %}
         {% if activos %}
-        <p class="card-text">Con cuenta:</p>
+        <p class="card-text">Con cuenta. El WhatsApp del bot solo lo activas tú (los demás solo pueden poner su Telegram).
+            Si alguien olvida la contraseña, «🔑 Enlace de contraseña» le manda por Telegram (o WhatsApp) un enlace para
+            poner una nueva, que caduca en {{ restablecer_minutos }} minutos.</p>
         <ul class="cuenta-usuarios">
             {% for otro in activos %}
             <li>
@@ -208,10 +212,14 @@
                     <small>{% for chat in otro.chats %}{{ ' · ' if not loop.first }}{{ '✈️ Telegram' if chat.startswith('tg:') else '💬 WhatsApp' }}{% else %}Sin bot{% endfor %}</small>
                 </div>
                 <div class="cuenta-usuario-botones">
+                    <form method="post" onsubmit="return confirm('¿Mandar a {{ otro.nombre|e }} por el bot un enlace para poner una contraseña nueva?')">
+                        <input type="hidden" name="accion" value="restablecer"><input type="hidden" name="id" value="{{ otro.id }}">
+                        <button type="submit" class="btn btn-ghost" {% if not otro.chats %}disabled title="No tiene Telegram ni WhatsApp"{% endif %}>🔑 Enlace de contraseña</button></form>
                     <form method="post" onsubmit="return confirm('¿Eliminar a {{ otro.nombre|e }}? Se borran también sus tareas, eventos y recordatorios.')">
                         <input type="hidden" name="accion" value="eliminar"><input type="hidden" name="id" value="{{ otro.id }}">
                         <button type="submit" class="btn btn-ghost">Eliminar</button></form>
                 </div>
+                {% include '_whatsapp_usuario.html' %}
             </li>
             {% endfor %}
         </ul>

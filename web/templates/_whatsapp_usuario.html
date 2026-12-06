@@ -1,0 +1,12 @@
+{# WhatsApp de otro usuario: solo el administrador lo activa. Variable: otro #}
+{% set ns = namespace(whatsapp='') %}{% for chat in otro.chats if not chat.startswith('tg:') %}{% set ns.whatsapp = chat %}{% endfor %}
+{% set su_whatsapp = ns.whatsapp %}
+<details class="cuenta-usuario-whatsapp">
+    <summary>💬 WhatsApp: {{ '+' ~ su_whatsapp if su_whatsapp else 'no activado' }}</summary>
+    <form method="post" class="grupo-fila">
+        <input type="hidden" name="accion" value="whatsapp_usuario"><input type="hidden" name="id" value="{{ otro.id }}">
+        <input class="input" name="whatsapp" value="{{ su_whatsapp or '' }}" inputmode="tel" placeholder="34600111222"
+               aria-label="WhatsApp de {{ otro.nombre }}, con prefijo (vacío para quitarlo)">
+        <button type="submit" class="btn btn-ghost">Guardar</button>
+    </form>
+</details>

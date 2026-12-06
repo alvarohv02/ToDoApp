@@ -36,6 +36,8 @@ def datos_comunes():
     invitaciones = db.contar_invitaciones(usuario['id']) if usuario else 0
     return {'persona_defecto': db.persona_por_defecto(), 'nombre_usuario': nombre, 'usuario': usuario,
             'solicitudes': solicitudes + invitaciones,
+            # WhatsApp solo lo tienen el administrador y a quien él se lo active
+            'tiene_whatsapp': bool(usuario) and (usuario['es_admin'] or any(not c.startswith('tg:') for c in usuario['chats'])),
             'ancla_cuenta': '#grupos' if invitaciones else ('#usuarios' if solicitudes else '')}
 
 

@@ -13,7 +13,11 @@
 - Tras varios intentos fallidos seguidos se bloquea un rato ese usuario y esa IP.
 - Registro desde la web (/registro): la cuenta queda pendiente hasta que el administrador la
   aprueba en su página Cuenta. Se puede desactivar con REGISTRO=no en el .env.
+- Cada uno pone su Telegram; el WhatsApp solo lo puede activar el administrador (desde su página Cuenta).
+- Contraseña olvidada: el administrador manda desde su página Cuenta un enlace por el bot (Telegram, o
+  WhatsApp si no tiene) para poner una nueva. Caduca en RESTABLECER_MINUTOS y sirve una sola vez.
 """
+import hashlib
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -24,7 +28,8 @@ import secrets
 import threading
 import time
 
-from flask import (Blueprint, abort, g, jsonify, redirect, render_template, request, session, url_for)
+from flask import (Blueprint, abort, g, jsonify, make_response, redirect, render_template, request, session,
+                   url_for)
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -38,12 +43,13 @@ MAX_FALLOS = 5
 BLOQUEO = 15 * 60  # segundos
 
 # Rutas que se pueden ver sin iniciar sesión
-PUBLICAS = {'sesiones.login', 'sesiones.registro', 'static', 'manifiesto', 'service_worker', 'legal_inicio', 'legal_privacidad'}
+PUBLICAS = {'sesiones.login', 'sesiones.registro', 'sesiones.restablecer', 'static', 'manifiesto', 'service_worker', 'legal_inicio', 'legal_privacidad'}
 BLUEPRINTS_PUBLICOS = {'whatsapp'}  # el webhook de Meta tiene su propia verificación
 SOLO_ADMIN_API = ('/api/correos', '/api/conexiones', '/api/google')
 SOLO_ADMIN_PAGINAS = ('/correos',)
 MAX_REGISTROS_IP = 3  # registros por hora desde una misma IP
 MAX_PENDIENTES = 20  # solicitudes sin revisar a la vez (para que nadie llene la base de datos)
+RESTABLECER_MINUTOS = 60  # lo que dura el enlace para poner una contraseña nueva
 
 
 # --- Contraseñas ----------------------------------------------------------------------
@@ -284,20 +290,24 @@ def _demasiados_registros():
     return False
 
 
-def _leer_chats_del_formulario(formulario, usuario_id=None):
-    """(chats, error) con el WhatsApp y el Telegram del formulario."""
+def _leer_telegram(formulario, usuario_id=None):
+    """(chat, error) con el Telegram del formulario ('' si lo deja vacío).
+
+    El WhatsApp no se lee nunca de aquí: solo lo activa el administrador (ver _fijar_whatsapp).
+    """
     import usuarios  # aquí para evitar una importación circular al arrancar
 
-    whatsapp = usuarios.leer_whatsapp(formulario.get('whatsapp'))
-    if whatsapp is None:
-        return [], 'El número de WhatsApp no es válido (con prefijo de país, p. ej. 34600111222)'
     telegram = usuarios.leer_telegram(formulario.get('telegram'))
     if telegram is None:
-        return [], 'El id de Telegram son solo números (escribe al bot y te lo dirá)'
-    chats = [c for c in (whatsapp, telegram) if c]
-    if set(chats) & usuarios.chats_en_uso(usuario_id):
-        return [], 'Ese WhatsApp o Telegram ya lo usa otra cuenta'
-    return chats, None
+        return '', 'El id de Telegram son solo números (escribe al bot y te lo dirá)'
+    if telegram and telegram in usuarios.chats_en_uso(usuario_id):
+        return '', 'Ese Telegram ya lo usa otra cuenta'
+    return telegram, None
+
+
+def _con_telegram(chats, telegram):
+    """Los chats de un usuario con su Telegram cambiado por ese (el WhatsApp se queda como está)."""
+    return [c for c in chats if not c.startswith('tg:')] + ([telegram] if telegram else [])
 
 
 def _avisar_al_admin(texto):
@@ -318,10 +328,10 @@ def registro():
 
     if not _mismo_origen():
         abort(403)
-    datos = {campo: (request.form.get(campo) or '').strip()
-             for campo in ('nombre', 'usuario', 'whatsapp', 'telegram')}
+    datos = {campo: (request.form.get(campo) or '').strip() for campo in ('nombre', 'usuario', 'telegram')}
     clave = request.form.get('clave') or ''
-    chats, error = _leer_chats_del_formulario(request.form)
+    telegram, error = _leer_telegram(request.form)
+    chats = [telegram] if telegram else []
     if not error:
         if not re.fullmatch(r'[A-Za-z0-9._-]{2,40}', datos['usuario']):
             error = 'El usuario debe tener entre 2 y 40 letras sin tildes, números, puntos o guiones'
@@ -347,11 +357,16 @@ def registro():
 
 # --- Cuenta -----------------------------------------------------------------------------
 
-def _accion_de_admin(accion, usuario_id):
-    """Aprobar, rechazar o eliminar a otro usuario. Devuelve (mensaje, error)."""
+def _accion_de_admin(accion, usuario_id, formulario):
+    """Aprobar, rechazar o eliminar a otro usuario, activar su WhatsApp o mandarle un enlace para
+    cambiar la contraseña. Devuelve (mensaje, error)."""
     otro = db.obtener_usuario(int(usuario_id)) if usuario_id.isdigit() else None
     if otro is None or otro['es_admin']:
         return None, 'Ese usuario no existe o es administrador'
+    if accion == 'whatsapp_usuario':
+        return _fijar_whatsapp(otro, formulario.get('whatsapp'))
+    if accion == 'restablecer' and otro['estado'] == 'activo':
+        return _enviar_restablecimiento(otro)
     if accion == 'aprobar' and otro['estado'] == 'pendiente':
         db.aprobar_usuario(otro['id'])
         return f'{otro["nombre"]} ya puede entrar.', None
@@ -391,13 +406,13 @@ def cuenta():
             session.clear()
             return redirect(url_for('sesiones.login', salir=1))
         elif accion == 'chats' and not usuario['es_admin']:
-            chats, error = _leer_chats_del_formulario(request.form, usuario['id'])
+            telegram, error = _leer_telegram(request.form, usuario['id'])
             if not error:
-                db.fijar_chats(usuario['id'], chats)
+                db.fijar_chats(usuario['id'], _con_telegram(usuario['chats'], telegram))
                 usuario = g.usuario = db.obtener_usuario(usuario['id'])
-                mensaje = 'Chats del bot guardados.'
-        elif accion in ('aprobar', 'rechazar', 'eliminar') and usuario['es_admin']:
-            mensaje, error = _accion_de_admin(accion, request.form.get('id') or '')
+                mensaje = 'Telegram guardado.' if telegram else 'Telegram quitado.'
+        elif accion in ('aprobar', 'rechazar', 'eliminar', 'whatsapp_usuario', 'restablecer') and usuario['es_admin']:
+            mensaje, error = _accion_de_admin(accion, request.form.get('id') or '', request.form)
         elif accion == 'whatsapp_reactivar' and usuario['es_admin']:
             mensaje, error = _reactivar_whatsapp(usuarios.chats_de(usuario))
         elif (accion or '').startswith('grupo_'):
@@ -410,6 +425,7 @@ def cuenta():
     return render_template(
         'cuenta.html', mensaje=mensaje, error=error, chats=chats,
         whatsapp=next((c for c in chats if not c.startswith('tg:')), ''),
+        restablecer_minutos=RESTABLECER_MINUTOS,
         telegram=next((c[3:] for c in chats if c.startswith('tg:')), ''),
         pendientes=[u for u in otros if u['estado'] == 'pendiente'],
         activos=[u for u in otros if u['estado'] == 'activo'],
@@ -458,3 +474,95 @@ def _reactivar_whatsapp(chats):
         return None, f'{estado}, pero Meta no ha dejado enviar el mensaje (mira los registros del servidor)'
     return (f'{estado}. Te he mandado un mensaje de prueba por WhatsApp: contéstale cualquier cosa y el bot '
             'podrá volver a escribirte durante 24 h.'), None
+
+
+# --- WhatsApp de los demás: solo lo activa el administrador ------------------------------------
+
+def _fijar_whatsapp(otro, texto):
+    """Pone (o quita, si texto está vacío) el WhatsApp de otro usuario. (mensaje, error)."""
+    import usuarios
+
+    numero = usuarios.leer_whatsapp(texto)
+    if numero is None:
+        return None, 'El número de WhatsApp no es válido (con prefijo de país, p. ej. 34600111222)'
+    if numero and numero in usuarios.chats_en_uso(otro['id']):
+        return None, 'Ese WhatsApp ya lo usa otra cuenta'
+    telegram = [c for c in otro['chats'] if c.startswith('tg:')]
+    db.fijar_chats(otro['id'], ([numero] if numero else []) + telegram)
+    if not numero:
+        return f'{otro["nombre"]} ya no puede usar el bot por WhatsApp.', None
+    return (f'{otro["nombre"]} ya puede usar el bot por WhatsApp (…{numero[-4:]})'
+            + ('.' if otro['estado'] == 'activo' else ' en cuanto apruebes su cuenta.')), None
+
+
+# --- Contraseña olvidada: enlace por el bot ----------------------------------------------------
+
+def _hash_enlace(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _url_publica():
+    """Dirección de la web para los enlaces: URL_PUBLICA del .env o, si no hay, por la que entra el administrador."""
+    return (os.getenv('URL_PUBLICA') or request.host_url).rstrip('/')
+
+
+def _enviar_restablecimiento(otro):
+    """Crea un enlace para que otro usuario ponga una contraseña nueva y se lo manda por el bot. (mensaje, error)."""
+    import telegram_bot
+    import usuarios
+    import whatsapp
+
+    chats = sorted(usuarios.chats_de(otro), key=lambda c: not c.startswith('tg:'))  # Telegram primero
+    if not chats:
+        return None, f'{otro["nombre"]} no tiene Telegram ni WhatsApp en el bot: no hay por dónde mandarle el enlace'
+    token = secrets.token_hex(32)  # sin "_" ni "*", que el Markdown de Telegram estropearía
+    db.crear_restablecimiento(otro['id'], _hash_enlace(token), datetime.now() + timedelta(minutes=RESTABLECER_MINUTOS))
+    enlace = f'{_url_publica()}{url_for("sesiones.restablecer", token=token)}'
+    texto = (f'🔑 Hola, {otro["nombre"]}. Aquí tienes un enlace para poner una contraseña nueva en Mi Notion '
+             f'(tu usuario es `{otro["usuario"]}`):\n\n{enlace}\n\nCaduca en {RESTABLECER_MINUTOS} minutos y '
+             'solo sirve una vez. Si no lo has pedido, ignora este mensaje.')
+    for chat in chats:
+        try:
+            if chat.startswith('tg:'):
+                telegram_bot.enviar_mensaje(chat[3:], texto)
+                canal = 'Telegram'
+            elif whatsapp.enviar_mensaje(chat, texto):
+                canal = 'WhatsApp'
+            else:
+                continue  # WhatsApp fuera de la ventana de 24 h
+        except Exception as fallo:  # noqa: BLE001 - se prueba el siguiente chat
+            log.warning('No se pudo mandar el enlace a %s por %s: %s', otro['usuario'], chat[:3], fallo)
+            continue
+        log.info('Enlace para cambiar la contraseña enviado a %s por %s', otro['usuario'], canal)
+        return (f'Enlace enviado a {otro["nombre"]} por {canal}. Caduca en {RESTABLECER_MINUTOS} minutos; '
+                'su contraseña actual sigue valiendo hasta que ponga la nueva.'), None
+    db.borrar_restablecimientos(otro['id'])
+    return None, (f'No se ha podido mandar el enlace a {otro["nombre"]}: el bot no ha podido escribirle '
+                  '(¿ha escrito alguna vez al bot de Telegram? Por WhatsApp solo se puede en las 24 h '
+                  'siguientes a su último mensaje).')
+
+
+@sesiones_bp.route('/restablecer/<token>', methods=['GET', 'POST'])
+def restablecer(token):
+    otro = db.usuario_de_restablecimiento(_hash_enlace(token)) if re.fullmatch(r'[0-9a-f]{64}', token) else None
+    if otro is None:
+        respuesta = render_template('restablecer.html', caducado=True), 404
+    elif request.method == 'GET':
+        respuesta = render_template('restablecer.html', otro=otro)
+    else:
+        if not _mismo_origen():
+            abort(403)
+        clave = request.form.get('clave') or ''
+        error = ('Las dos contraseñas no coinciden' if clave != request.form.get('repetida') else clave_valida(clave))
+        if error:
+            respuesta = render_template('restablecer.html', otro=otro, error=error), 400
+        else:
+            db.cambiar_clave(otro['id'], hash_clave(clave))  # también cierra sus sesiones y borra el enlace
+            log.info('Contraseña cambiada con un enlace: %s', otro['usuario'])
+            session.clear()
+            respuesta = render_template('restablecer.html', hecho=True, otro=otro)
+    # Que el enlace no se quede en cachés ni se mande a otras webs al pulsar un enlace
+    respuesta = make_response(respuesta)
+    respuesta.headers['Cache-Control'] = 'no-store'
+    respuesta.headers['Referrer-Policy'] = 'no-referrer'
+    return respuesta

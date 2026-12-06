@@ -106,20 +106,26 @@ exit
 
 Comprueba que funciona escribiendo `hola` al bot de Telegram.
 
-## 6. Publicar el webhook de WhatsApp [admin]
+## 6. Publicar la web y el webhook de WhatsApp [admin]
 
 ```bash
 sudo apt-get install -y nginx
 sudo cp /opt/notion/deploy/nginx-notion.conf /etc/nginx/sites-available/notion
-sudo ln -s /etc/nginx/sites-available/notion /etc/nginx/sites-enabled/
+sudo ln -sf /etc/nginx/sites-available/notion /etc/nginx/sites-enabled/notion
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d bot.tudominio.es
+sudo certbot --nginx -d bot.tudominio.es --redirect
 curl "https://bot.tudominio.es/webhook/?hub.mode=subscribe&hub.verify_token=$(sudo grep -oP '^WHATSAPP_VERIFY_TOKEN=\K.*' /opt/notion/.env)&hub.challenge=funciona"
 ```
 
 El último comando debe imprimir `funciona`. Después, en Meta: WhatsApp → Configuración → Webhook,
 URL `https://bot.tudominio.es/webhook/`, el identificador de verificación de tu `.env`,
 *Verificar y guardar* y suscríbete a `messages`.
+
+Con esto la web queda abierta a Internet en `https://bot.tudominio.es` (con inicio de sesión en
+todas las páginas). Pon esa dirección en `URL_PUBLICA` del `.env`: es la que llevan los enlaces para
+cambiar la contraseña. nginx limita los intentos de entrar o registrarse a 10 por minuto y por IP.
+Si solo quieres el webhook, con la web solo dentro de Tailscale, usa la versión anterior del archivo
+(`location /` con `allow 100.64.0.0/10; deny all;`).
 
 ## Uso diario [notion_bot]
 
@@ -220,7 +226,7 @@ se crea). Lo que había antes de crear usuarios pasa a ser del administrador.
 
 El administrador se crea desde la terminal. Los demás se **registran desde la web** (enlace
 *Regístrate* en la página de inicio de sesión, o `/registro`): ponen su nombre, usuario, contraseña
-y, si quieren, su WhatsApp y su id de Telegram. La cuenta queda **pendiente** hasta que el
+y, si quieren, su id de Telegram. La cuenta queda **pendiente** hasta que el
 administrador la aprueba en su página *Cuenta* (le llega un aviso por el bot y un número rojo junto
 a su nombre). Empiezan con todo vacío. Para desactivar el registro: `REGISTRO=no` en el `.env`.
 
@@ -235,8 +241,9 @@ docker exec -it notion-bot python usuarios.py chats USUARIO "34600333444,tg:9876
 docker exec -it notion-bot python usuarios.py borrar USUARIO
 ```
 
-**Chats del bot**: cada usuario tiene sus chats de WhatsApp y Telegram (los pone al registrarse o
-después en *Cuenta*); lo que cree desde ellos es suyo y el resumen de buenos días le llega con lo
+**Chats del bot**: cada usuario pone su Telegram (al registrarse o después en *Cuenta*). El
+**WhatsApp solo lo activa el administrador**, en su *Cuenta* → *Usuarios* → *💬 WhatsApp* de cada uno
+(el número de Meta es tuyo y cada conversación puede costar dinero). Lo que cree desde ellos es suyo y el resumen de buenos días le llega con lo
 suyo. El bot contesta a los usuarios aprobados sin tocar el `.env`. El administrador sin chats
 apuntados se queda con todos los del `.env` que no sean de otro usuario. Con WhatsApp Cloud API en
 modo de pruebas, Meta solo deja escribir a los números añadidos como destinatarios de prueba.
@@ -248,6 +255,14 @@ recordatorio en la web se elige *Compartir con*: solo tú o uno de tus grupos. L
 lo cambian todos sus miembros (también por el bot), solo quien lo creó puede dejar de compartirlo, y
 los recordatorios del grupo avisan a cada miembro por su chat. Si sale la última persona, el grupo
 se borra y lo compartido vuelve a ser solo de quien lo creó.
+
+**Contraseña olvidada**: no hay correo, así que el administrador pulsa *🔑 Enlace de contraseña*
+junto a esa persona en su *Cuenta*. El bot le manda por Telegram (o por WhatsApp si no tiene
+Telegram y le ha escrito en las últimas 24 h) un enlace para poner una contraseña nueva. Caduca en
+una hora, sirve una sola vez y deja de valer si se manda otro; hasta que la cambie, su contraseña
+de siempre sigue funcionando. Al cambiarla se cierran todas sus sesiones. El enlace usa
+`URL_PUBLICA` del `.env` (si no está, la dirección desde la que lo pulsa el administrador, que con
+Tailscale no le serviría a los demás).
 
 **No volver a iniciar sesión**: al entrar, deja marcado *Mantener la sesión iniciada*. La cookie
 de sesión dura `SESION_DIAS` días (90 por defecto) y se renueva con cada visita: mientras uses la

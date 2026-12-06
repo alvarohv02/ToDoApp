@@ -245,6 +245,18 @@ def init_db():
         if 'estado' not in columnas:
             connection.execute("ALTER TABLE usuarios ADD COLUMN estado TEXT NOT NULL DEFAULT 'activo'")
 
+        # Enlaces para poner una contraseña nueva que manda el administrador por el bot. Solo se guarda el
+        # hash del enlace (quien vea la base de datos no puede usarlo), caduca y sirve una sola vez
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS restablecimientos (
+                token_hash TEXT PRIMARY KEY,
+                usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                caduca TEXT NOT NULL
+            )
+            '''
+        )
+
         # Días concretos que se han quitado (o cambiado) de un evento que se repite
         connection.execute(
             '''
@@ -1455,7 +1467,35 @@ def cambiar_clave(usuario_id, clave_hash):
     with get_db_connection() as connection:
         connection.execute('UPDATE usuarios SET clave_hash = ?, version_sesion = version_sesion + 1 WHERE id = ?',
                            (clave_hash, usuario_id))
+        # Con la contraseña cambiada, los enlaces para cambiarla que quedaran ya no sirven
+        connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ?', (usuario_id,))
         connection.commit()
+
+
+def crear_restablecimiento(usuario_id, token_hash, caduca):
+    """Guarda un enlace nuevo para cambiar la contraseña; los anteriores de ese usuario dejan de servir."""
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ? OR caduca < ?',
+                           (usuario_id, datetime.now().isoformat(timespec='seconds')))
+        connection.execute('INSERT INTO restablecimientos (token_hash, usuario_id, caduca) VALUES (?, ?, ?)',
+                           (token_hash, usuario_id, caduca.isoformat(timespec='seconds')))
+        connection.commit()
+
+
+def borrar_restablecimientos(usuario_id):
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ?', (usuario_id,))
+        connection.commit()
+
+
+def usuario_de_restablecimiento(token_hash):
+    """El usuario (activo) de un enlace para cambiar la contraseña que no ha caducado, o None."""
+    with get_db_connection() as connection:
+        fila = connection.execute(
+            "SELECT r.usuario_id FROM restablecimientos r JOIN usuarios u ON u.id = r.usuario_id "
+            "WHERE r.token_hash = ? AND r.caduca > ? AND u.estado = 'activo'",
+            (token_hash, datetime.now().isoformat(timespec='seconds'))).fetchone()
+    return obtener_usuario(fila[0]) if fila else None
 
 
 def cerrar_sesiones(usuario_id):
@@ -1506,6 +1546,7 @@ def borrar_usuario(usuario_id):
         connection.execute('DELETE FROM carpetas WHERE usuario_id = ? AND grupo_id IS NULL', (usuario_id,))
         # Las tareas que se acaban de borrar tampoco pueden seguir en las carpetas de otros
         connection.execute('DELETE FROM tarea_carpetas WHERE tarea_id NOT IN (SELECT id FROM tareas)')
+        connection.execute('DELETE FROM restablecimientos WHERE usuario_id = ?', (usuario_id,))
         connection.execute('DELETE FROM usuarios WHERE id = ?', (usuario_id,))
         connection.commit()
 

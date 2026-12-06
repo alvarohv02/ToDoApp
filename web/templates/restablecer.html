@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="es">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <title>Contraseña nueva · Mi Notion</title>
+        <meta name="referrer" content="no-referrer">
+        <link rel="icon" href="{{ url_for('static', filename='img/Logo_Notas.ico') }}">
+        <link rel="manifest" href="/manifest.webmanifest">
+        <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-title" content="Mi Notion">
+        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6fa">
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1016">
+        {% include '_carga_cabecera.html' %}
+        <script>
+            try {
+                var tema = localStorage.getItem('tema');
+                if (tema === 'light' || tema === 'dark') document.documentElement.dataset.theme = tema;
+            } catch (e) {}
+        </script>
+    </head>
+    <body class="login-body">
+        {% include '_carga_cuerpo.html' %}
+        <main class="login-caja">
+            <div class="login-marca">
+                <img src="{{ url_for('static', filename='img/Logo_Notas.png') }}" alt="">
+                <span>Mi&nbsp;Notion</span>
+            </div>
+
+            {% if caducado %}
+            <h1>Enlace caducado</h1>
+            <p class="alert" role="alert">Este enlace ya no sirve: caduca al cabo de un rato, sirve una sola vez y deja de
+                valer si te mandan otro.</p>
+            <p class="login-texto">Pídele al administrador que te mande uno nuevo.</p>
+            <p class="login-cambio"><a href="/login">Ir a iniciar sesión</a></p>
+            {% elif hecho %}
+            <h1>Contraseña cambiada</h1>
+            <p class="aviso-ok" role="status">Listo, {{ otro.nombre }}. Ya puedes entrar con tu contraseña nueva. Se ha
+                cerrado la sesión en todos tus dispositivos.</p>
+            <p class="login-cambio"><a href="/login">Iniciar sesión</a></p>
+            {% else %}
+            <h1>Contraseña nueva</h1>
+            <p class="login-texto">Hola, {{ otro.nombre }}. Elige una contraseña nueva para tu usuario
+                <strong>{{ otro.usuario }}</strong>.</p>
+            {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+            <form method="post" class="login-form">
+                <input type="hidden" name="usuario" value="{{ otro.usuario }}" autocomplete="username">
+                <label class="field">
+                    <span>Contraseña nueva (mínimo 10 caracteres)</span>
+                    <input class="input" type="password" name="clave" required minlength="10" autocomplete="new-password" autofocus>
+                </label>
+                <label class="field">
+                    <span>Repítela</span>
+                    <input class="input" type="password" name="repetida" required minlength="10" autocomplete="new-password">
+                </label>
+                <button type="submit" class="btn btn-primary">Guardar contraseña</button>
+            </form>
+            {% endif %}
+        </main>
+    </body>
+</html>
