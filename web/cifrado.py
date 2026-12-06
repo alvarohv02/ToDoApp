@@ -6,6 +6,8 @@ data/clave_cifrado (se crea sola, solo la puede leer el usuario del contenedor) 
 del .env. Quien se lleve solo la base de datos no puede leer esas contraseñas. Si la clave se pierde,
 hay que volver a conectar las cuentas.
 """
+import hashlib
+import hmac
 import os
 from pathlib import Path
 
@@ -36,6 +38,17 @@ def _f():
 
 def cifrar(texto):
     return _f().encrypt((texto or '').encode()).decode()
+
+
+def huella(texto, para):
+    """HMAC-SHA256 del texto con la clave del servidor (distinta para cada uso, «para»).
+
+    Para guardar códigos cortos (como el de conectar Telegram) sin que se puedan sacar probando: con un
+    SHA-256 normal, quien tuviera la base de datos podría probar todos los códigos posibles en minutos;
+    sin la clave del servidor, no.
+    """
+    clave = hmac.new(_clave(), para.encode(), hashlib.sha256).digest()
+    return hmac.new(clave, texto.encode(), hashlib.sha256).hexdigest()
 
 
 def descifrar(cifrado):

@@ -8,13 +8,13 @@ las instrucciones paso a paso en la propia página y sin tocar el servidor.
 - Correo: dirección y contraseña de aplicación (se comprueba antes de guardarla y se guarda cifrada).
 """
 from datetime import datetime, timedelta
-import hashlib
 import logging
 import secrets
 import threading
 
 from flask import Blueprint, g, jsonify, redirect, render_template, request, session, url_for
 
+import cifrado
 import correo
 import db
 import google_cal
@@ -30,7 +30,8 @@ LETRAS_CODIGO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # sin 0/O ni 1/I, por si hay
 
 
 def hash_codigo(codigo):
-    return hashlib.sha256(codigo.strip().upper().encode()).hexdigest()
+    """Lo que se guarda del código: su huella con la clave del servidor (ver cifrado.huella)."""
+    return cifrado.huella(codigo.strip().upper(), 'codigo-telegram')
 
 
 def _redirect_google():
