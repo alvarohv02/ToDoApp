@@ -570,13 +570,9 @@ def _crear(accion, hoy):
 
 
 def _avisado(tarea):
-    """Si el encargado es otro miembro del grupo: '👋 Se lo digo a Lucía' o por qué no se le puede avisar."""
+    """Si el encargado es otro miembro del grupo: '👋 Se lo he notificado a Lucía…' (y si se le ha avisado por el bot)."""
     aviso = tarea.get('aviso')
-    if not aviso:
-        return ''
-    if aviso['avisado']:
-        return f'\n👋 Se lo digo a {aviso["nombre"]} por el bot.'
-    return f'\n⚠️ No he podido avisar a {aviso["nombre"]}: {aviso["motivo"]}.'
+    return f'\n{aviso["frase"]}' if aviso else ''
 
 
 def _aplicar(intencion, tarea, extra, hoy):

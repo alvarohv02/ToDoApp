@@ -238,7 +238,10 @@ def grupos_api():
     """Grupos del usuario y qué comparte cada uno, para elegir con quién compartir algo."""
     if not g.usuario:
         return jsonify([])
-    return jsonify([{'id': grupo['id'], 'nombre': grupo['nombre'], 'comparte': grupo['comparte']}
+    # Con sus miembros, para mencionarlos con @ como encargados
+    return jsonify([{'id': grupo['id'], 'nombre': grupo['nombre'], 'comparte': grupo['comparte'],
+                     'miembros': [{'id': m['id'], 'nombre': m['nombre'], 'usuario': m['usuario'], 'yo': m['id'] == g.usuario['id']}
+                                  for m in db.miembros_de(grupo['id'])]}
                     for grupo in db.grupos_de(g.usuario['id'])])
 
 
@@ -249,7 +252,10 @@ def eventos_api():
             datos = eventos.validar(request.get_json(silent=True) or {})
         except db.DatosNoValidos as error:
             return jsonify({'error': error.mensaje}), 400
-        return jsonify(db.obtener_evento(db.guardar_evento(datos))), 201
+        evento = db.obtener_evento(db.guardar_evento(datos))
+        # Si es de un grupo y el encargado es otro miembro, se le notifica (y si es urgente, por el bot)
+        aviso = asignaciones.al_guardar(None, evento, 'evento')
+        return jsonify({**evento, 'aviso': aviso} if aviso else evento), 201
 
     # GET ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD -> ocurrencias (las repeticiones ya expandidas)
     try:
@@ -284,7 +290,9 @@ def evento_api(evento_id):
         nuevo_id = eventos.modificar(evento, request.get_json(silent=True) or {}, alcance, dia)
     except db.DatosNoValidos as error:
         return jsonify({'error': error.mensaje}), 400
-    return jsonify(db.obtener_evento(nuevo_id))
+    nuevo = db.obtener_evento(nuevo_id)
+    aviso = asignaciones.al_guardar(evento, nuevo, 'evento')
+    return jsonify({**nuevo, 'aviso': aviso} if aviso else nuevo)
 
 
 @app.route('/api/google/estado')

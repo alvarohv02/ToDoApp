@@ -4399,3 +4399,55 @@ html.cargando-datos .carga-datos {
     vertical-align: middle;
 }
 
+/* Menciones con @ en «Persona encargada» */
+.mencion-lista {
+    position: fixed;
+    z-index: 130;
+    max-height: 240px;
+    margin: 0;
+    padding: 0.3rem;
+    list-style: none;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+}
+
+.mencion-lista[hidden] {
+    display: none;
+}
+
+.mencion-opcion {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.5rem 0.6rem;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.mencion-opcion span {
+    color: var(--text-faint);
+    font-size: 0.85rem;
+}
+
+.mencion-opcion.is-activa,
+.mencion-opcion:hover {
+    background: var(--accent-soft);
+}
+
+.mencion-vacia {
+    padding: 0.5rem 0.6rem;
+    color: var(--text-faint);
+    font-size: 0.88rem;
+}
+
+/* Calendario: «Se lo he notificado a…» tras guardar un evento */
+.aviso-flotante[hidden] {
+    display: none;
+}
+
+.aviso-flotante {
+    margin-top: 0.5rem;
+}

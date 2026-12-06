@@ -116,7 +116,8 @@
         </label>
         <label class="field">
             <span>Persona</span>
-            <input class="input" v-model="nuevaTarea.persona" :placeholder="personaDefecto">
+            <input class="input" v-model="nuevaTarea.persona" :placeholder="nuevaTarea.grupo_id ? '@ para mencionar' : personaDefecto"
+                   data-mencion :data-grupo="nuevaTarea.grupo_id || ''" autocomplete="off">
         </label>
         <label class="field" v-if="gruposParaTareas().length">
             <span>Compartir con</span>
@@ -274,7 +275,9 @@
             </div>
             <label class="field">
                 <span>Persona encargada</span>
-                <input class="input" type="text" v-model="tareaEditando.persona">
+                <input class="input" type="text" v-model="tareaEditando.persona" data-mencion autocomplete="off"
+                       :data-grupo="tareaEditando.grupo_id || ''"
+                       :placeholder="tareaEditando.grupo_id ? 'Escribe @ para mencionar a alguien del grupo' : ''">
             </label>
             <label class="field" v-if="gruposParaTareas(tareaEditando.grupo_id).length">
                 <span>Compartir con</span>

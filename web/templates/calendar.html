@@ -8,6 +8,7 @@
             <p class="eyebrow">Calendario</p>
             <h1 class="month-title" data-calendar-month></h1>
             <p class="page-subtitle"><span data-calendar-count></span> · pulsa un día para añadir un evento</p>
+            <p class="aviso-ok aviso-flotante" data-event-aviso role="status" hidden></p>
             <p class="google-sync" data-google-sync hidden>
                 <span class="google-dot"></span>
                 <span data-google-texto>Google Calendar</span>
@@ -28,7 +29,7 @@
         <div class="card-header">
             <div>
                 <h2 class="card-title" data-event-form-title>Nuevo evento</h2>
-                <p class="card-text">Los eventos no envían avisos: aparecen aquí y cuando le preguntas al bot qué tienes.</p>
+                <p class="card-text">Los eventos aparecen aquí y cuando le preguntas al bot qué tienes (para que te avise a una hora, usa Recordatorios). Si es de un grupo, puedes mencionar con @ a quien se encarga y le llegará una notificación.</p>
             </div>
         </div>
         <form class="event-form" data-event-form>
@@ -89,6 +90,11 @@
             <label class="field" data-event-grupo hidden>
                 <span>Compartir con</span>
                 <select class="input" name="grupo_id"></select>
+            </label>
+            <label class="field" data-event-persona hidden>
+                <span>Persona encargada <small>(opcional)</small></span>
+                <input class="input" name="persona" maxlength="60" autocomplete="off" data-mencion
+                       placeholder="Escribe @ para mencionar a alguien del grupo">
             </label>
             <p class="event-form-error" data-event-error></p>
             <div class="event-form-actions">

@@ -126,6 +126,9 @@ def init_db():
         # Día en que termina un evento de varios días ("sábado 23:00 → domingo 01:00"); vacío: el mismo día
         if 'fecha_fin' not in columnas:
             connection.execute("ALTER TABLE eventos ADD COLUMN fecha_fin TEXT NOT NULL DEFAULT ''")
+        # Encargado de un evento de grupo (un miembro, mencionado con @). No va a Google
+        if 'persona' not in columnas:
+            connection.execute("ALTER TABLE eventos ADD COLUMN persona TEXT NOT NULL DEFAULT ''")
         columnas = {fila['name'] for fila in connection.execute('PRAGMA table_info(recordatorios)')}
         if 'grupo_id' not in columnas:
             connection.execute('ALTER TABLE recordatorios ADD COLUMN grupo_id INTEGER')
@@ -1247,7 +1250,7 @@ def listar_eventos():
     condicion, parametros = _filtro_dueno('eventos')
     with get_db_connection() as connection:
         rows = connection.execute(
-            f'SELECT id, {", ".join(CAMPOS_EVENTO)}, grupo_id, usuario_id FROM eventos WHERE {condicion} ORDER BY fecha, hora_inicio',
+            f'SELECT id, {", ".join(CAMPOS_EVENTO)}, persona, grupo_id, usuario_id FROM eventos WHERE {condicion} ORDER BY fecha, hora_inicio',
             parametros,
         ).fetchall()
     return [dict(row) for row in rows]
@@ -1257,7 +1260,7 @@ def obtener_evento(evento_id):
     condicion, parametros = _filtro_dueno('eventos')
     with get_db_connection() as connection:
         row = connection.execute(
-            f'SELECT id, {", ".join(CAMPOS_EVENTO)}, grupo_id, usuario_id FROM eventos WHERE id = ? AND {condicion}',
+            f'SELECT id, {", ".join(CAMPOS_EVENTO)}, persona, grupo_id, usuario_id FROM eventos WHERE id = ? AND {condicion}',
             (evento_id, *parametros),
         ).fetchone()
     return dict(row) if row else None
@@ -1267,8 +1270,9 @@ def guardar_evento(datos, evento_id=None):
     """Crea el evento (sin id) o lo sobrescribe. Devuelve su id.
 
     Con 'grupo_id' en los datos también cambia el grupo; sin él, lo deja como estaba (o sin grupo, si es nuevo).
+    Igual con 'persona' (el encargado): lo que llega de Google no lo trae y no lo borra.
     """
-    campos = CAMPOS_EVENTO + (('grupo_id',) if 'grupo_id' in datos else ())
+    campos = CAMPOS_EVENTO + tuple(c for c in ('persona', 'grupo_id') if c in datos)
     valores = tuple(datos.get(campo, '') if campo == 'fecha_fin' else datos[campo] for campo in campos)
     if evento_id is not None:
         _anotar_estado('eventos', evento_id)

@@ -76,6 +76,11 @@ def validar(datos, existente=None):
     resultado = {'titulo': titulo, 'categoria': categoria, 'fecha': fecha.isoformat(), 'hora_inicio': hora_inicio,
                  'hora_fin': hora_fin, 'repeticion': repeticion, 'hasta': hasta,
                  'fecha_fin': fecha_fin.isoformat() if fecha_fin else ''}
+    # Encargado (un miembro del grupo, mencionado con @): solo tiene sentido en los eventos de grupo
+    if 'persona' in datos:
+        resultado['persona'] = ' '.join(str(datos.get('persona') or '').split())[:60]
+    elif existente is not None:
+        resultado['persona'] = existente.get('persona') or ''
     if 'grupo_id' in datos:
         resultado['grupo_id'] = db.comprobar_grupo('eventos', datos.get('grupo_id'), existente)
     elif existente is not None:

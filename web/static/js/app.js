@@ -122,8 +122,8 @@ function normalizarTarea(tarea) {
   };
 }
 
-// La API responde con la tarea y, si su encargado es otro miembro del grupo, 'aviso':
-// { nombre, avisado: true } o { nombre, avisado: false, motivo }. No se guarda con la tarea.
+// La API responde con la tarea y, si su encargado es otro miembro del grupo, 'aviso' con 'frase':
+// «👋 Se lo he notificado a Lucía…». No se guarda con la tarea.
 function tareaYAviso(datos) {
   const tarea = normalizarTarea(datos);
   Object.defineProperty(tarea, 'aviso', { value: datos.aviso || null, enumerable: false });
@@ -288,7 +288,8 @@ function crearEtiquetaEvento(evento, alPulsar, dia = evento.fecha) {
     diaria: 'Se repite cada día', semanal: 'Se repite cada semana', mensual: 'Se repite cada mes', anual: 'Se repite cada año',
   }[evento.repeticion];
   const detalle = [`${EMOJI_CATEGORIA[evento.categoria] || '📌'} ${evento.categoria}: ${evento.titulo}`, horarioEvento(evento), repeticion,
-    evento.grupo_id ? `👨‍👩‍👧 Compartido con ${nombreGrupo(evento.grupo_id)}` : '', 'Pulsa para editar']
+    evento.grupo_id ? `👨‍👩‍👧 Compartido con ${nombreGrupo(evento.grupo_id)}` : '',
+    evento.persona ? `👤 Encargado: ${evento.persona}` : '', 'Pulsa para editar']
     .filter(Boolean).join('\n');
   const article = crearChip(`calendar-event categoria-${CLASE_CATEGORIA[evento.categoria] || 'otro'}${continua ? ' is-continua' : ''}`,
     hora, evento.titulo, detalle);
@@ -332,7 +333,17 @@ async function renderizarCalendario() {
   const campoRepeticion = form.elements.repeticion.closest('.field');
   const camposHora = [...calendarRoot.querySelectorAll('[data-event-hora]')];
   const campoGrupo = calendarRoot.querySelector('[data-event-grupo]');
+  const campoPersona = calendarRoot.querySelector('[data-event-persona]');
+  const avisoEvento = calendarRoot.querySelector('[data-event-aviso]');
   let eventoEditando = null;
+
+  // El encargado solo tiene sentido en un evento de grupo: se menciona con @ a un miembro
+  function actualizarCampoPersona() {
+    const grupo = campoGrupo.hidden ? '' : form.elements.grupo_id.value;
+    campoPersona.hidden = !grupo;
+    form.elements.persona.dataset.grupo = grupo;
+  }
+  form.elements.grupo_id.addEventListener('change', actualizarCampoPersona);
   let diasQueDura = 0;          // días después de empezar en que termina el evento que se edita
   let fechaAnterior = '';       // para mover la fecha de fin a la vez que la de inicio
   // Día pulsado de un evento que se repite (null si no se repite o es nuevo)
@@ -437,6 +448,8 @@ async function renderizarCalendario() {
     form.elements.repeticion.value = datos.repeticion || '';
     form.elements.hasta.value = datos.hasta || '';
     campoGrupo.hidden = !rellenarSelectorGrupo(form.elements.grupo_id, 'eventos', datos.grupo_id || null);
+    form.elements.persona.value = datos.persona || '';
+    actualizarCampoPersona();
     aplicarAlcance();
 
     panel.hidden = false;
@@ -459,6 +472,17 @@ async function renderizarCalendario() {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(errorData.error || 'No se pudo guardar el evento');
     }
+    return response.status === 204 ? null : response.json().catch(() => null);
+  }
+
+  // «👋 Se lo he notificado a Lucía…», unos segundos
+  let temporizadorAviso = null;
+  function mostrarAvisoEvento(guardado) {
+    if (!guardado || !guardado.aviso) return;
+    avisoEvento.textContent = guardado.aviso.frase;
+    avisoEvento.hidden = false;
+    clearTimeout(temporizadorAviso);
+    temporizadorAviso = setTimeout(() => { avisoEvento.hidden = true; }, 7000);
   }
 
   form.elements.repeticion.addEventListener('change', actualizarCampoHasta);
@@ -494,6 +518,9 @@ async function renderizarCalendario() {
     delete datos.todo_dia;
     if (campoGrupo.hidden) {
       delete datos.grupo_id;  // sin grupos que compartan el calendario: no se toca con quién se comparte
+      delete datos.persona;
+    } else if (!datos.grupo_id) {
+      datos.persona = '';  // solo yo: no hay encargado
     }
     if (form.elements.todo_dia.checked) {
       datos.hora_inicio = '';
@@ -503,11 +530,10 @@ async function renderizarCalendario() {
       datos.fecha_fin = '';
     }
     try {
-      if (eventoEditando) {
-        await enviarEvento('PUT', urlEvento(), datos);
-      } else {
-        await enviarEvento('POST', API_EVENTS_URL, datos);
-      }
+      const guardado = eventoEditando
+        ? await enviarEvento('PUT', urlEvento(), datos)
+        : await enviarEvento('POST', API_EVENTS_URL, datos);
+      mostrarAvisoEvento(guardado);
       cerrarFormulario();
       await recargar();
       render();
@@ -862,7 +888,8 @@ async function renderizarCalendario() {
         row.classList.add('is-clickable');
         row.addEventListener('click', () => abrirFormulario(evento));
         name.textContent = `${EMOJI_CATEGORIA[evento.categoria] || '📌'} ${evento.titulo}`;
-        meta.textContent = `${formatearFecha(evento.fecha)} · ${horarioEvento(evento)}`;
+        meta.textContent = `${formatearFecha(evento.fecha)} · ${horarioEvento(evento)}`
+          + (evento.persona ? ` · 👤 ${evento.persona}` : '');
         if (evento.grupo_id) {
           meta.append(' ', etiquetaGrupo(evento.grupo_id));
         }
@@ -1340,9 +1367,7 @@ function renderizarVistaTareas() {
         if (!aviso) {
           return;
         }
-        this.avisoOk = aviso.avisado
-          ? `👋 Se lo he dicho a ${aviso.nombre} por el bot.`
-          : `⚠️ No he podido avisar a ${aviso.nombre}: ${aviso.motivo}.`;
+        this.avisoOk = aviso.frase;
         clearTimeout(this.temporizadorAviso);
         this.temporizadorAviso = setTimeout(() => { this.avisoOk = ''; }, 6000);
       },
@@ -3451,10 +3476,139 @@ function iniciarAppInstalable() {
   });
 }
 
+// --- Menciones con @ en «Persona encargada» --------------------------------------------------
+// Cualquier <input data-mencion data-grupo="ID"> (también los de Vue): al escribir @ sale la lista de
+// miembros de ese grupo. Se elige con el ratón, con las flechas + Intro/Tab, y Escape la cierra.
+
+function normalizarMencion(texto) {
+  return (texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function iniciarMenciones() {
+  const lista = document.createElement('ul');
+  lista.className = 'mencion-lista';
+  lista.setAttribute('role', 'listbox');
+  lista.hidden = true;
+  document.body.append(lista);
+  let campo = null;      // el input en el que se está mencionando
+  let opciones = [];     // [{ texto, miembro }]
+  let activa = 0;
+  let inicioMencion = 0; // posición de la @
+
+  function cerrar() {
+    lista.hidden = true;
+    opciones = [];
+    if (campo) campo.removeAttribute('aria-expanded');
+  }
+
+  // Lo que se escribe: el nombre si nadie más del grupo se llama igual; si no, también el usuario
+  function textoDe(miembro, miembros) {
+    const repetido = miembros.filter((m) => normalizarMencion(m.nombre) === normalizarMencion(miembro.nombre)).length > 1;
+    return repetido ? `${miembro.nombre} (@${miembro.usuario})` : miembro.nombre;
+  }
+
+  function pintar(mensaje) {
+    lista.replaceChildren();
+    if (mensaje) {
+      const li = document.createElement('li');
+      li.className = 'mencion-vacia';
+      li.textContent = mensaje;
+      lista.append(li);
+    }
+    opciones.forEach((opcion, i) => {
+      const li = document.createElement('li');
+      li.className = 'mencion-opcion' + (i === activa ? ' is-activa' : '');
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === activa));
+      const nombre = document.createElement('strong');
+      nombre.textContent = opcion.miembro.nombre;
+      const usuario = document.createElement('span');
+      usuario.textContent = `@${opcion.miembro.usuario}`;
+      li.append(nombre, usuario);
+      li.addEventListener('mousedown', (evento) => { evento.preventDefault(); elegir(i); });
+      lista.append(li);
+    });
+    lista.hidden = false;
+    colocar();
+    campo.setAttribute('aria-expanded', 'true');
+  }
+
+  // Justo debajo del campo (o encima, si abajo no cabe: el teclado del móvil ocupa media pantalla)
+  function colocar() {
+    if (lista.hidden || !campo) return;
+    const caja = campo.getBoundingClientRect();
+    const alto = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const ancho = Math.min(Math.max(caja.width, 220), window.innerWidth - 16);
+    const arriba = caja.bottom + lista.offsetHeight + 8 > alto && caja.top > lista.offsetHeight + 8;
+    Object.assign(lista.style, {
+      top: `${arriba ? caja.top - lista.offsetHeight - 4 : caja.bottom + 4}px`,
+      left: `${Math.min(caja.left, window.innerWidth - ancho - 8)}px`,
+      width: `${ancho}px`,
+    });
+  }
+
+  function elegir(indice) {
+    const opcion = opciones[indice];
+    if (!opcion || !campo) return;
+    const fin = campo.selectionStart ?? campo.value.length;
+    campo.value = campo.value.slice(0, inicioMencion) + opcion.texto + campo.value.slice(fin);
+    campo.dispatchEvent(new Event('input', { bubbles: true }));  // para que Vue (v-model) se entere
+    cerrar();
+  }
+
+  async function revisar(input) {
+    const hastaCursor = input.value.slice(0, input.selectionStart ?? input.value.length);
+    const mencion = hastaCursor.match(/(^|\s)@([\p{L}\d._-]*)$/u);
+    if (!mencion) {
+      cerrar();
+      return;
+    }
+    campo = input;
+    inicioMencion = hastaCursor.length - mencion[2].length - 1;
+    const grupoId = Number(input.dataset.grupo) || null;
+    if (!grupoId) {
+      opciones = [];
+      pintar('Para mencionar a alguien, comparte esto con un grupo (en «Compartir con»).');
+      return;
+    }
+    const grupos = await cargarGrupos();
+    const grupo = grupos.find((g) => g.id === grupoId);
+    const miembros = (grupo && grupo.miembros) || [];
+    const buscado = normalizarMencion(mencion[2]);
+    opciones = miembros
+      .filter((m) => !m.yo && (normalizarMencion(m.nombre).includes(buscado) || normalizarMencion(m.usuario).includes(buscado)))
+      .map((m) => ({ texto: textoDe(m, miembros), miembro: m }));
+    activa = 0;
+    pintar(opciones.length ? '' : (miembros.length > 1 ? 'Nadie del grupo se llama así.' : 'En este grupo no hay nadie más todavía.'));
+  }
+
+  document.addEventListener('input', (evento) => {
+    if (evento.target.matches && evento.target.matches('input[data-mencion]') && evento.isTrusted) revisar(evento.target);
+  });
+  document.addEventListener('keydown', (evento) => {
+    if (lista.hidden || evento.target !== campo) return;
+    if (evento.key === 'Escape') {
+      evento.preventDefault();
+      cerrar();
+    } else if (opciones.length && (evento.key === 'ArrowDown' || evento.key === 'ArrowUp')) {
+      evento.preventDefault();
+      activa = (activa + (evento.key === 'ArrowDown' ? 1 : opciones.length - 1)) % opciones.length;
+      pintar('');
+    } else if (opciones.length && (evento.key === 'Enter' || evento.key === 'Tab')) {
+      evento.preventDefault();  // que Intro elija y no envíe el formulario
+      elegir(activa);
+    }
+  }, true);
+  document.addEventListener('focusout', (evento) => { if (evento.target === campo) cerrar(); });
+  window.addEventListener('scroll', colocar, true);
+  window.addEventListener('resize', colocar);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', colocar);
+}
+
 // --- Notificaciones (la campana) ------------------------------------------------------------
 
 const API_NOTIFICACIONES = '/api/notificaciones';
-const ICONO_NOTIFICACION = { inicio_sesion: '🔐', telegram: '✈️', google: '📅' };
+const ICONO_NOTIFICACION = { inicio_sesion: '🔐', telegram: '✈️', google: '📅', asignacion: '👋' };
 const CADA_CUANTO_NOTIFICACIONES = 60 * 1000;
 
 // "2026-12-06T14:03:00" -> "hace 5 min", "hoy a las 14:03", "ayer a las 9:10", "03/12 a las 10:00"
@@ -3667,6 +3821,7 @@ function iniciarAplicacion() {
   iniciarAppInstalable();
   iniciarTema();
   iniciarNotificaciones();
+  iniciarMenciones();
   iniciarConexiones();
   renderizarInicio();
   renderizarVistaTareas();
