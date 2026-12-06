@@ -132,7 +132,11 @@ def _comprobar_servidor(servidor):
         ip_escrita = None  # es un nombre, no una IP: se comprueba abajo
     if ip_escrita is not None and not ip_escrita.is_global:
         raise DatosNoValidos('Ese servidor no está en Internet: solo se pueden conectar correos públicos')
-    if not re.fullmatch(r'(?i)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+', servidor or ''):
+    # Etiqueta a etiqueta y con la longitud limitada (una sola expresión con grupos repetidos puede tardar
+    # muchísimo con un texto larguísimo hecho a propósito)
+    etiquetas = (servidor or '').split('.')
+    if (len(servidor or '') > 253 or len(etiquetas) < 2
+            or not all(re.fullmatch(r'(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?', e) for e in etiquetas)):
         raise DatosNoValidos('El servidor IMAP no es válido (algo como imap.tucorreo.es)')
     try:
         direcciones = {info[4][0] for info in socket.getaddrinfo(servidor, 993, proto=socket.IPPROTO_TCP)}
@@ -148,7 +152,9 @@ def anadir_cuenta(usuario_id, direccion, clave, servidor='', nombre=''):
     clave = (clave or '').replace(' ', '')  # Google la muestra en grupos de 4
     servidor = (servidor or '').strip().lower() or servidor_conocido(direccion)
     nombre = (nombre or '').strip()[:30] or direccion.split('@')[0].capitalize()
-    if not re.fullmatch(r'[^@\s]{1,64}@[^@\s]+\.[^@\s]+', direccion) or len(direccion) > 120:
+    local, _, dominio = direccion.partition('@')
+    if (len(direccion) > 120 or not re.fullmatch(r'[^@\s]{1,64}', local) or not re.fullmatch(r'[^@\s]+', dominio)
+            or '.' not in dominio.strip('.')):
         raise DatosNoValidos('Escribe tu dirección de correo completa (p. ej. lucia@gmail.com)')
     if direccion.rsplit('@', 1)[1] in MICROSOFT:
         raise DatosNoValidos('Outlook y Hotmail ya no dejan conectar su correo así (Microsoft quitó las contraseñas '

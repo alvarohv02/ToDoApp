@@ -86,9 +86,12 @@ def app_web():
 
 def guardar_app_web(client_id, client_secret):
     client_id, client_secret = (client_id or '').strip(), (client_secret or '').strip()
-    if not re.fullmatch(r'[\w.-]+\.apps\.googleusercontent\.com', client_id):
+    # Sin expresiones que puedan tardar con textos larguísimos: primero la longitud, luego el final y el resto
+    sufijo = '.apps.googleusercontent.com'
+    if (len(client_id) > 200 or not client_id.endswith(sufijo)
+            or not re.fullmatch(r'[\w.-]+', client_id[:-len(sufijo)])):
         raise db.DatosNoValidos('El ID de cliente acaba en .apps.googleusercontent.com: cópialo entero')
-    if not re.fullmatch(r'[\w-]{10,100}', client_secret):
+    if len(client_secret) > 100 or not re.fullmatch(r'[\w-]{10,100}', client_secret):
         raise db.DatosNoValidos('El secreto de cliente no parece correcto (suele empezar por GOCSPX-)')
     db.guardar_ajuste('google_app_client_id', client_id)
     db.guardar_ajuste('google_app_secret', cifrado.cifrar(client_secret))
