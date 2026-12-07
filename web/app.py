@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from pathlib import Path
+import importlib
 import os
 
 from dotenv import load_dotenv
@@ -499,6 +500,14 @@ if os.getenv('FLASK_DEBUG') != '1' or os.getenv('WERKZEUG_RUN_MAIN') == 'true':
     copias.arrancar_en_segundo_plano()
     resumen.arrancar_en_segundo_plano()
     correo.arrancar_en_segundo_plano()
+
+    # Módulos propios de cada instalación que no forman parte del proyecto (MODULOS_EXTRA=uno,otro):
+    # cada uno es un .py en web/ con su arrancar_en_segundo_plano()
+    for nombre in filter(None, (m.strip() for m in os.getenv('MODULOS_EXTRA', '').split(','))):
+        try:
+            importlib.import_module(nombre).arrancar_en_segundo_plano()
+        except Exception:
+            app.logger.exception('No se pudo arrancar el módulo extra %s', nombre)
 
 if __name__ == '__main__':
     # Desarrollo en local. En el servidor se ejecuta con Docker (ver docker-compose.yml)

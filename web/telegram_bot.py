@@ -107,7 +107,25 @@ def _responder_audio(chat_id, nota):
     return asistente.responder_audio(f'tg:{chat_id}', descarga.content)
 
 
+# Botones de los mensajes (inline): otros módulos registran aquí qué hacer con los que empiezan por su prefijo
+_botones = {}
+
+
+def registrar_botones(prefijo, funcion):
+    """funcion(pulsacion) atenderá los botones cuyo callback_data empiece por «prefijo:»."""
+    _botones[prefijo] = funcion
+
+
 def _procesar(update):
+    if update.get('callback_query'):
+        pulsacion = update['callback_query']
+        funcion = _botones.get((pulsacion.get('data') or '').split(':')[0])
+        if funcion:
+            funcion(pulsacion)
+        else:
+            _api('answerCallbackQuery', callback_query_id=pulsacion['id'])
+        return
+
     mensaje = update.get('message') or update.get('edited_message')
     if not mensaje:
         return
@@ -160,7 +178,7 @@ def escuchar():
         try:
             # Telegram mantiene la petición abierta hasta 50 s si no hay mensajes nuevos
             updates = _api('getUpdates', espera_http=60, offset=siguiente, timeout=50,
-                           allowed_updates=['message', 'edited_message'])
+                           allowed_updates=['message', 'edited_message', 'callback_query'])
             espera = 1
         except (requests.RequestException, RuntimeError, ValueError) as error:
             log.warning('Error consultando Telegram (reintento en %ss): %s', espera, error)
