@@ -2028,6 +2028,46 @@ function chipConexion(icono, nombre, detalle, estado) {
   return li;
 }
 
+// Servicios del servidor (solo el administrador; se configuran con SERVICIOS en el .env).
+// Se vuelven a comprobar cada minuto mientras el inicio está abierto.
+function iniciarServicios(raiz) {
+  const caja = raiz.querySelector('[data-inicio-servicios]');
+  if (!caja || caja.dataset.iniciado) return;
+  caja.dataset.iniciado = '1';
+  const pintar = async () => {
+    let datos;
+    try {
+      const respuesta = await fetch('/api/servicios');
+      if (!respuesta.ok) return;
+      datos = await respuesta.json();
+    } catch (e) {
+      return;
+    }
+    const servicios = datos.servicios || [];
+    caja.hidden = !servicios.length;
+    if (!servicios.length) return;
+    const chips = servicios.map((s) => {
+      const li = chipConexion(s.icono, s.nombre, s.estado === 'ok' ? `${s.detalle} · ${s.ms} ms` : s.detalle, s.estado);
+      if (s.abrir) {
+        const enlace = crear('a', 'conexion-enlace');
+        enlace.href = s.abrir;
+        enlace.target = '_blank';
+        enlace.rel = 'noopener';
+        enlace.append(...li.childNodes);
+        li.append(enlace);
+      }
+      return li;
+    });
+    const caidos = servicios.filter((s) => s.estado !== 'ok').length;
+    caja.querySelector('[data-servicios-resumen]').textContent =
+      caidos ? `· ${caidos} sin funcionar` : '· todo funcionando';
+    caja.querySelector('[data-servicios-resumen]').className = caidos ? 'is-error' : 'is-ok';
+    rellenarLista(caja.querySelector('[data-servicios-lista]'), chips, '');
+  };
+  pintar();
+  setInterval(() => { if (!document.hidden) pintar(); }, 60 * 1000);
+}
+
 async function renderizarInicio() {
   const raiz = document.querySelector('#inicio-app');
   if (!raiz) {
@@ -2129,6 +2169,7 @@ async function renderizarInicio() {
     }
     rellenarLista(raiz.querySelector('[data-inicio-conexiones]'), chips, '');
   }
+  iniciarServicios(raiz);
 
   // Resumen del día, hecho con reglas a partir de lo anterior
   const puntos = [];

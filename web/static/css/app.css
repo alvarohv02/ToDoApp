@@ -4491,3 +4491,45 @@ html.cargando-datos .carga-datos {
 .instalar-cerrar:hover {
     opacity: 1;
 }
+
+/* --- Servicios del servidor (panel de inicio del administrador) --- */
+.servicios {
+    margin-top: 1.1rem;
+}
+
+.servicios[hidden] {
+    display: none;
+}
+
+.servicios-titulo {
+    margin: 0 0 0.6rem;
+    font-size: 0.95rem;
+}
+
+.servicios-titulo small {
+    font-weight: 600;
+    font-size: 0.8rem;
+}
+
+.servicios-titulo small.is-ok { color: var(--success); }
+.servicios-titulo small.is-error { color: var(--danger); }
+
+.conexion:has(> .conexion-enlace) {
+    padding: 0;
+}
+
+.conexion-enlace {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.65rem 0.75rem;
+    color: inherit;
+    text-decoration: none;
+    border-radius: inherit;
+}
+
+.conexion-enlace:hover {
+    background: var(--surface-hover);
+}

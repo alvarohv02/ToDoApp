@@ -19,6 +19,7 @@ import eventos
 import google_cal
 import notificaciones
 import resumen
+import servicios
 import sesiones
 import telegram_bot
 import usuarios
@@ -28,6 +29,7 @@ app = Flask(__name__)
 app.register_blueprint(whatsapp_bp)
 app.register_blueprint(notificaciones.notificaciones_bp)
 app.register_blueprint(conexiones.conexiones_bp)
+app.register_blueprint(servicios.servicios_bp)
 # Inicio de sesión: todas las páginas y la API lo piden salvo el webhook, /legal/ y los estáticos
 sesiones.configurar(app)
 

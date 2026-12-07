@@ -65,6 +65,12 @@
                 <a class="card-link" href="/conectar">Configurar →</a>
             </div>
             <ul class="conexiones" data-inicio-conexiones><li class="empty-state">Cargando…</li></ul>
+            {% if usuario and usuario.es_admin %}
+            <div class="servicios" data-inicio-servicios hidden>
+                <h3 class="servicios-titulo">🖥️ Servidor <small data-servicios-resumen></small></h3>
+                <ul class="conexiones" data-servicios-lista></ul>
+            </div>
+            {% endif %}
         </section>
 
         <section class="card panel-card panel-ancho panel-resumen" id="resumen-del-dia">
