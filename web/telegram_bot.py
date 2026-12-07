@@ -116,6 +116,27 @@ def registrar_botones(prefijo, funcion):
     _botones[prefijo] = funcion
 
 
+# Mensajes de texto que atienden otros módulos antes que el asistente
+_lectores = []
+
+
+def registrar_mensajes(funcion):
+    """funcion(chat_id, texto) devuelve la respuesta si el mensaje es suyo, o None para dejarlo al asistente."""
+    _lectores.append(funcion)
+
+
+def _de_otro_modulo(chat_id, texto):
+    for funcion in _lectores:
+        try:
+            respuesta = funcion(chat_id, texto)
+        except Exception:
+            log.exception('Error en un módulo que atiende mensajes de Telegram')
+            return 'Ha habido un error procesando tu mensaje. Inténtalo de nuevo en un momento.'
+        if respuesta:
+            return respuesta
+    return None
+
+
 def _procesar(update):
     if update.get('callback_query'):
         pulsacion = update['callback_query']
@@ -152,6 +173,12 @@ def _procesar(update):
     if not texto and not nota_de_voz:
         enviar_mensaje(chat_id, 'Entiendo mensajes de texto y notas de voz ✍️🎙️')
         return
+
+    if texto and not nota_de_voz:
+        respuesta = _de_otro_modulo(chat_id, texto)
+        if respuesta:
+            enviar_mensaje(chat_id, respuesta)
+            return
 
     try:
         if nota_de_voz:
