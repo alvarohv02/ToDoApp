@@ -3461,6 +3461,7 @@ function iniciarAppInstalable() {
   // En el iPhone la app se queda abierta en segundo plano durante días. Al volver a ella tras un
   // rato, se recarga la página para no enseñar datos viejos (salvo que se esté escribiendo algo).
   const instalada = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  iniciarBotonInstalar(instalada);
   if (!instalada) return;
   let ocultaDesde = null;
   document.addEventListener('visibilitychange', () => {
@@ -3474,6 +3475,71 @@ function iniciarAppInstalable() {
     }
     ocultaDesde = null;
   });
+}
+
+// --- Instalar la app ---------------------------------------------------------------------------
+// Chrome/Edge en Android (y en el ordenador) avisan con «beforeinstallprompt» si se puede instalar:
+// entonces sale un botón que la instala directamente. En el iPhone no existe, así que se explican los pasos.
+// Hay una tarjeta en /cuenta (#instalar) y un aviso en el inicio del móvil que se puede cerrar para siempre.
+
+function iniciarBotonInstalar(instalada) {
+  const tarjeta = document.querySelector('[data-instalar]');
+  const aviso = document.querySelector('[data-instalar-aviso]');
+  if (!tarjeta && !aviso) return;
+
+  const ua = navigator.userAgent;
+  const esIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const esAndroid = /android/i.test(ua);
+  const plataforma = esIOS ? 'ios' : esAndroid ? 'android' : 'ordenador';
+  let peticion = null;
+  let cerrado = false;
+  try { cerrado = localStorage.getItem('instalar-aviso-cerrado') === '1'; } catch (e) {}
+
+  const pintar = () => {
+    const yaEsApp = instalada || window.matchMedia('(display-mode: standalone)').matches;
+    if (tarjeta) {
+      tarjeta.querySelector('[data-instalar-hecha]').hidden = !yaEsApp;
+      tarjeta.querySelector('[data-instalar-pendiente]').hidden = yaEsApp;
+      tarjeta.querySelector('[data-instalar-boton]').hidden = !peticion;
+      tarjeta.querySelectorAll('[data-instalar-pasos]').forEach((pasos) => {
+        pasos.hidden = Boolean(peticion) || pasos.dataset.instalarPasos !== plataforma;
+      });
+    }
+    if (aviso) {
+      // En el inicio solo en el móvil: con botón directo en Android, o con «Cómo» (los pasos) en el iPhone
+      aviso.hidden = yaEsApp || cerrado || !(peticion ? plataforma !== 'ordenador' : esIOS);
+      aviso.querySelector('[data-instalar-aviso-boton]').hidden = !peticion;
+      aviso.querySelector('[data-instalar-aviso-como]').hidden = Boolean(peticion);
+    }
+  };
+
+  const instalar = async () => {
+    if (!peticion) return;
+    const actual = peticion;
+    peticion = null;
+    actual.prompt();
+    try { await actual.userChoice; } catch (e) {}
+    pintar();
+  };
+
+  window.addEventListener('beforeinstallprompt', (evento) => {
+    evento.preventDefault();  // que no salga la barra del navegador: se instala con nuestro botón
+    peticion = evento;
+    pintar();
+  });
+  window.addEventListener('appinstalled', () => {
+    peticion = null;
+    instalada = true;
+    pintar();
+  });
+  tarjeta?.querySelector('[data-instalar-boton] button').addEventListener('click', instalar);
+  aviso?.querySelector('[data-instalar-aviso-boton]').addEventListener('click', instalar);
+  aviso?.querySelector('[data-instalar-aviso-cerrar]').addEventListener('click', () => {
+    cerrado = true;
+    try { localStorage.setItem('instalar-aviso-cerrado', '1'); } catch (e) {}
+    pintar();
+  });
+  pintar();
 }
 
 // --- Menciones con @ en «Persona encargada» --------------------------------------------------

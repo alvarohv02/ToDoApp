@@ -4451,3 +4451,43 @@ html.cargando-datos .carga-datos {
 .aviso-flotante {
     margin-top: 0.5rem;
 }
+
+/* --- Instalar la app (aviso en el inicio del móvil) --- */
+.instalar-aviso {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0 0 1rem;
+    padding: 0.7rem 0.8rem 0.7rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+}
+
+.instalar-aviso[hidden],
+[data-instalar] [hidden] {
+    display: none;
+}
+
+.instalar-aviso span {
+    flex: 1;
+    font-weight: 600;
+}
+
+.instalar-aviso .btn {
+    padding: 0.45rem 0.8rem;
+}
+
+.instalar-cerrar {
+    border: 0;
+    background: none;
+    color: inherit;
+    opacity: 0.55;
+    font-size: 1rem;
+    cursor: pointer;
+    padding: 0.3rem;
+}
+
+.instalar-cerrar:hover {
+    opacity: 1;
+}
