@@ -437,6 +437,8 @@ def cuenta():
         pendientes=[u for u in otros if u['estado'] == 'pendiente'],
         activos=[u for u in otros if u['estado'] == 'activo'],
         ventanas_whatsapp=_ventanas_whatsapp(chats) if usuario['es_admin'] else [],
+        # Lo hecho en los grupos se avisa dentro de su tarjeta (los formularios vuelven a #grupos)
+        seccion='grupos' if (request.form.get('accion') or '').startswith('grupo_') else '',
         **grupos.datos(usuario),
     ), (400 if error else 200)
 

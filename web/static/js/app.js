@@ -3715,7 +3715,7 @@ function iniciarMenciones() {
 // --- Notificaciones (la campana) ------------------------------------------------------------
 
 const API_NOTIFICACIONES = '/api/notificaciones';
-const ICONO_NOTIFICACION = { inicio_sesion: '🔐', telegram: '✈️', google: '📅', asignacion: '👋' };
+const ICONO_NOTIFICACION = { inicio_sesion: '🔐', telegram: '✈️', google: '📅', asignacion: '👋', grupo: '👨‍👩‍👧' };
 const CADA_CUANTO_NOTIFICACIONES = 60 * 1000;
 
 // "2026-12-06T14:03:00" -> "hace 5 min", "hoy a las 14:03", "ayer a las 9:10", "03/12 a las 10:00"

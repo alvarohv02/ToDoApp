@@ -408,6 +408,10 @@ def init_db():
                                "WHERE (',' || comparte || ',') NOT LIKE '%,notas,%'")
             connection.execute("INSERT INTO ajustes (clave, valor) VALUES ('grupos_con_notas', '1')")
 
+        # El administrador de cada grupo es quien lo creó (creado_por). Si no lo tiene o ya no está dentro,
+        # pasa a serlo el miembro que lleva más tiempo
+        connection.execute(_SIN_ADMIN_A_MIEMBRO_MAS_ANTIGUO)
+
         # La persona por defecto es el nombre de cada usuario. Las tareas de antes con la de por defecto
         # ("Sin asignar", o PERSONA_POR_DEFECTO del .env en las del administrador) pasan a llevar el de su dueño
         admin = connection.execute('SELECT MIN(id) FROM usuarios WHERE es_admin = 1').fetchone()[0]
@@ -1840,6 +1844,14 @@ def _de_mis_grupos(tipo, usuario_id=None):
     return _SUBCONSULTA_GRUPOS, [usuario_id, f'%,{tipo},%']
 
 
+# Grupos sin administrador (sin creado_por o porque ya no está dentro): pasa a serlo el miembro más antiguo
+_SIN_ADMIN_A_MIEMBRO_MAS_ANTIGUO = (
+    "UPDATE grupos SET creado_por = (SELECT m.usuario_id FROM grupo_miembros m WHERE m.grupo_id = grupos.id "
+    "AND m.estado = 'miembro' ORDER BY m.rowid LIMIT 1) "
+    "WHERE NOT EXISTS (SELECT 1 FROM grupo_miembros m WHERE m.grupo_id = grupos.id AND m.usuario_id = grupos.creado_por "
+    "AND m.estado = 'miembro')")
+
+
 def _grupo_a_dict(fila):
     grupo = dict(fila)
     grupo['comparte'] = [t for t in grupo['comparte'].split(',') if t in TIPOS_GRUPO]
@@ -1857,7 +1869,7 @@ def grupos_de(usuario_id, estado='miembro', tipo=None):
         parametros.append(estado)
     with get_db_connection() as connection:
         filas = connection.execute(
-            'SELECT g.id, g.nombre, g.comparte, m.estado, m.invitado_por FROM grupos g '
+            'SELECT g.id, g.nombre, g.comparte, g.creado_por, m.estado, m.invitado_por FROM grupos g '
             f'JOIN grupo_miembros m ON m.grupo_id = g.id WHERE m.usuario_id = ?{filtro} ORDER BY g.nombre COLLATE NOCASE',
             parametros).fetchall()
     grupos = [_grupo_a_dict(f) for f in filas]
@@ -1866,7 +1878,7 @@ def grupos_de(usuario_id, estado='miembro', tipo=None):
 
 def obtener_grupo(grupo_id):
     with get_db_connection() as connection:
-        fila = connection.execute('SELECT id, nombre, comparte FROM grupos WHERE id = ?', (grupo_id,)).fetchone()
+        fila = connection.execute('SELECT id, nombre, comparte, creado_por FROM grupos WHERE id = ?', (grupo_id,)).fetchone()
     return _grupo_a_dict(fila) if fila else None
 
 
@@ -1880,6 +1892,11 @@ def miembros_de(grupo_id, estado='miembro'):
             f'SELECT u.id, u.usuario, u.nombre, m.estado FROM grupo_miembros m JOIN usuarios u ON u.id = m.usuario_id '
             f'WHERE m.grupo_id = ?{filtro} ORDER BY m.estado DESC, u.nombre COLLATE NOCASE', parametros).fetchall()
     return [dict(f) for f in filas]
+
+
+def es_admin_de_grupo(grupo, usuario_id):
+    """Quien creó el grupo (o a quien le pasó al salir) es su administrador: el único que invita y retira invitaciones."""
+    return grupo is not None and grupo.get('creado_por') == usuario_id
 
 
 def es_miembro(grupo_id, usuario_id):
@@ -1936,7 +1953,9 @@ def salir_de_grupo(grupo_id, usuario_id):
         connection.execute('DELETE FROM grupo_miembros WHERE grupo_id = ? AND usuario_id = ?', (grupo_id, usuario_id))
         quedan = connection.execute("SELECT COUNT(*) FROM grupo_miembros WHERE grupo_id = ? AND estado = 'miembro'",
                                     (grupo_id,)).fetchone()[0]
-        if not quedan:
+        if quedan:
+            connection.execute(_SIN_ADMIN_A_MIEMBRO_MAS_ANTIGUO + ' AND id = ?', (grupo_id,))
+        else:
             for tabla in ('tareas', 'eventos', 'recordatorios', 'notas'):
                 connection.execute(f'UPDATE {tabla} SET grupo_id = NULL WHERE grupo_id = ?', (grupo_id,))
             connection.execute('UPDATE tareas SET carpeta_compartida = NULL WHERE carpeta_compartida IN '
