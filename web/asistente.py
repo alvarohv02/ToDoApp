@@ -712,7 +712,7 @@ def _cancelar_recordatorio(telefono, objeto):
 
 # --- Eventos del calendario ---------------------------------------------------------
 
-REPETICION_BONITA = {'diaria': 'cada día', 'semanal': 'cada semana', 'mensual': 'cada mes', 'anual': 'cada año'}
+REPETICION_BONITA = eventos.NOMBRE_REPETICION
 
 
 # --- Solapes: avisar si lo nuevo choca con algo que ya había --------------------------------
@@ -1039,6 +1039,9 @@ def _cuando_evento(evento):
     if evento['repeticion'] == 'semanal':
         dia = DIAS_SEMANA_BONITOS[fecha.weekday()]
         return f'los {dia if dia.endswith("s") else dia + "s"}'  # "los lunes", "los sábados"
+    if evento['repeticion'] == 'quincenal':
+        dia = DIAS_SEMANA_BONITOS[fecha.weekday()]
+        return f'los {dia if dia.endswith("s") else dia + "s"} cada 2 semanas'
     if evento['repeticion'] == 'anual':
         return f'cada año, el {fecha:%d/%m}'
     return f'el {fecha:%d/%m}'

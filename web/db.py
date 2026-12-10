@@ -408,6 +408,12 @@ def init_db():
                                "WHERE (',' || comparte || ',') NOT LIKE '%,notas,%'")
             connection.execute("INSERT INTO ajustes (clave, valor) VALUES ('grupos_con_notas', '1')")
 
+        # Antes los eventos de Google que se repetían cada 2 semanas se saltaban: se vuelve a leer todo el
+        # calendario una vez para traerlos (lo que ya estaba vinculado no cambia)
+        if not connection.execute("SELECT 1 FROM ajustes WHERE clave = 'google_releer_quincenales'").fetchone():
+            connection.execute("DELETE FROM ajustes WHERE clave LIKE 'google_sync_token:%'")
+            connection.execute("INSERT INTO ajustes (clave, valor) VALUES ('google_releer_quincenales', '1')")
+
         # El administrador de cada grupo es quien lo creó (creado_por). Si no lo tiene o ya no está dentro,
         # pasa a serlo el miembro que lleva más tiempo
         connection.execute(_SIN_ADMIN_A_MIEMBRO_MAS_ANTIGUO)

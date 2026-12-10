@@ -278,14 +278,14 @@ async function cargarEventos(desde, hasta) {
 }
 
 // Las que pueden tener fecha de fin y partirse en "este y los siguientes" (los cumpleaños no)
-const REPETICIONES_CON_FIN = ['diaria', 'semanal', 'mensual'];
+const REPETICIONES_CON_FIN = ['diaria', 'semanal', 'quincenal', 'mensual'];
 
 function crearEtiquetaEvento(evento, alPulsar, dia = evento.fecha) {
   const continua = dia !== evento.fecha;
   const ultimo = dia === evento.fecha_fin;
   const hora = !continua ? evento.hora_inicio : (ultimo && evento.hora_fin ? `↪ ${evento.hora_fin}` : '↪');
   const repeticion = {
-    diaria: 'Se repite cada día', semanal: 'Se repite cada semana', mensual: 'Se repite cada mes', anual: 'Se repite cada año',
+    diaria: 'Se repite cada día', semanal: 'Se repite cada semana', quincenal: 'Se repite cada 2 semanas', mensual: 'Se repite cada mes', anual: 'Se repite cada año',
   }[evento.repeticion];
   const detalle = [`${EMOJI_CATEGORIA[evento.categoria] || '📌'} ${evento.categoria}: ${evento.titulo}`, horarioEvento(evento), repeticion,
     evento.grupo_id ? `👨‍👩‍👧 Compartido con ${nombreGrupo(evento.grupo_id)}` : '',

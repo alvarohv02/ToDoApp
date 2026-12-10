@@ -314,6 +314,7 @@ _DIAS_REPETIDOS = re.compile(
     r'(?:todos\s+los|cada|los)\s+(?P<dias>(?:' + _DIAS_RE + r')(?:\s*(?:,|y)\s*(?:los\s+)?(?:' + _DIAS_RE + r'))*)'
 )
 _REPETICION = re.compile(r'(?P<diaria>todos\s+los\s+dias|cada\s+dia|a\s+diario|diariamente)|'
+                         r'(?P<quincenal>cada\s+(?:dos|2)\s+semanas|cada\s+(?:quince|15)\s+dias|quincenalmente)|'
                          r'(?P<semanal>cada\s+semana|todas\s+las\s+semanas|semanalmente)|'
                          r'(?P<mensual>cada\s+mes|todos\s+los\s+meses|mensualmente)|'
                          r'(?P<anual>cada\s+ano|todos\s+los\s+anos|anualmente)')
@@ -404,7 +405,7 @@ def extraer_repeticion(texto, hoy):
 
     m = _REPETICION.search(normalizar(texto))
     if m:
-        repeticion = next(r for r in ('diaria', 'semanal', 'mensual', 'anual') if m.group(r))
+        repeticion = next(r for r in ('diaria', 'semanal', 'quincenal', 'mensual', 'anual') if m.group(r))
         texto = _limpiar(texto, m.start(), m.end())
 
     return dias, repeticion, hasta, texto, dia_mes

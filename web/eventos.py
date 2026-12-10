@@ -5,15 +5,16 @@ import db
 from db import DatosNoValidos
 
 CATEGORIAS = ['Clase', 'Cumpleaños', 'Reunión', 'Examen', 'Otro']
-REPETICIONES = {'': 'No se repite', 'diaria': 'Cada día', 'semanal': 'Cada semana', 'mensual': 'Cada mes',
-                'anual': 'Cada año'}
+REPETICIONES = {'': 'No se repite', 'diaria': 'Cada día', 'semanal': 'Cada semana', 'quincenal': 'Cada 2 semanas',
+                'mensual': 'Cada mes', 'anual': 'Cada año'}
 # Las que pueden tener fecha de fin y partirse en "este y los siguientes" (los cumpleaños no)
-CON_FIN = ('diaria', 'semanal', 'mensual')
+CON_FIN = ('diaria', 'semanal', 'quincenal', 'mensual')
 EMOJI_CATEGORIA = {'Clase': '📚', 'Cumpleaños': '🎂', 'Reunión': '👥', 'Examen': '📝', 'Otro': '📌'}
 # Lo que puede durar como mucho un evento (en días) según cada cuánto se repite: si durase más, se
 # montaría sobre su siguiente repetición
-DURACION_MAXIMA = {'': 366, 'diaria': 1, 'semanal': 7, 'mensual': 28, 'anual': 365}
-NOMBRE_REPETICION = {'diaria': 'cada día', 'semanal': 'cada semana', 'mensual': 'cada mes', 'anual': 'cada año'}
+DURACION_MAXIMA = {'': 366, 'diaria': 1, 'semanal': 7, 'quincenal': 14, 'mensual': 28, 'anual': 365}
+NOMBRE_REPETICION = {'diaria': 'cada día', 'semanal': 'cada semana', 'quincenal': 'cada 2 semanas', 'mensual': 'cada mes',
+                     'anual': 'cada año'}
 DIAS_CORTOS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
 
 
@@ -178,11 +179,12 @@ def _fechas(evento, desde, hasta):
                 yield dia
             meses += 1
             dia = sumar_meses(inicio, meses)
-    elif evento['repeticion'] == 'semanal':
-        primera = inicio if desde <= inicio else inicio + timedelta(weeks=-(-(desde - inicio).days // 7))
+    elif evento['repeticion'] in ('semanal', 'quincenal'):
+        semanas = 2 if evento['repeticion'] == 'quincenal' else 1
+        primera = inicio if desde <= inicio else inicio + timedelta(weeks=semanas * -(-(desde - inicio).days // (7 * semanas)))
         while primera <= hasta:
             yield primera
-            primera += timedelta(weeks=1)
+            primera += timedelta(weeks=semanas)
     elif evento['repeticion'] == 'anual':
         for anio in range(max(desde.year, inicio.year), hasta.year + 1):
             dia = _mismo_dia_en(anio, inicio)

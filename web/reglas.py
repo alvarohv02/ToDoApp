@@ -497,7 +497,7 @@ def _interpretar_evento(original, hoy, explicito=True):
             'hora_inicio': inicio,
             'hora_fin': fin,
             'repeticion': repeticion,
-            'hasta': hasta.isoformat() if hasta and repeticion in ('diaria', 'semanal', 'mensual') else '',
+            'hasta': hasta.isoformat() if hasta and repeticion in ('diaria', 'semanal', 'quincenal', 'mensual') else '',
         } for f in fechas],
     }
 

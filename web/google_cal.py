@@ -331,7 +331,8 @@ def cuerpo_evento(evento, google_id=None):
         'recurrence': [],
     }
     if evento['repeticion'] in eventos.CON_FIN:
-        regla = 'RRULE:FREQ=' + {'diaria': 'DAILY', 'semanal': 'WEEKLY', 'mensual': 'MONTHLY'}[evento['repeticion']]
+        regla = 'RRULE:FREQ=' + {'diaria': 'DAILY', 'semanal': 'WEEKLY', 'quincenal': 'WEEKLY;INTERVAL=2',
+                                 'mensual': 'MONTHLY'}[evento['repeticion']]
         dia = date.fromisoformat(evento['fecha']).day
         if evento['repeticion'] == 'mensual' and dia > 28:
             # "El 31 de cada mes": en los meses más cortos, su último día (como en la app)
@@ -387,7 +388,7 @@ def _local(valor):
 
 def _regla_simple(frecuencia, reglas, fecha):
     """True si la regla es la que usa la app: un solo día de la semana, o el mismo día de cada mes."""
-    if frecuencia == 'WEEKLY':
+    if frecuencia in ('WEEKLY', 'BIWEEKLY'):
         return len(reglas.get('BYDAY', 'X').split(',')) == 1
     if frecuencia == 'MONTHLY':
         dia = date.fromisoformat(fecha).day
@@ -417,9 +418,14 @@ def leer_evento_google(item, categoria_calendario=None):
         if linea.startswith('RRULE:'):
             reglas = dict(p.split('=', 1) for p in linea[6:].split(';') if '=' in p)
             frecuencia = reglas.get('FREQ')
-            cada_uno = int(reglas.get('INTERVAL', '1')) == 1
-            if frecuencia in ('DAILY', 'WEEKLY', 'MONTHLY') and cada_uno and _regla_simple(frecuencia, reglas, fecha):
-                datos['repeticion'] = {'DAILY': 'diaria', 'WEEKLY': 'semanal', 'MONTHLY': 'mensual'}[frecuencia]
+            intervalo = int(reglas.get('INTERVAL', '1'))
+            cada_uno = intervalo == 1
+            if frecuencia == 'WEEKLY' and intervalo == 2 and _regla_simple(frecuencia, reglas, fecha):
+                frecuencia = 'BIWEEKLY'  # cada 2 semanas
+            if frecuencia in ('DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY') and (cada_uno or frecuencia == 'BIWEEKLY') \
+                    and _regla_simple(frecuencia, reglas, fecha):
+                datos['repeticion'] = {'DAILY': 'diaria', 'WEEKLY': 'semanal', 'BIWEEKLY': 'quincenal',
+                                       'MONTHLY': 'mensual'}[frecuencia]
                 if 'UNTIL' in reglas:
                     u = reglas['UNTIL']
                     datos['hasta'] = f'{u[:4]}-{u[4:6]}-{u[6:8]}'
@@ -427,6 +433,7 @@ def leer_evento_google(item, categoria_calendario=None):
                     veces, inicio = int(reglas['COUNT']) - 1, date.fromisoformat(fecha)
                     ultimo = {'DAILY': lambda: inicio + timedelta(days=veces),
                               'WEEKLY': lambda: inicio + timedelta(weeks=veces),
+                              'BIWEEKLY': lambda: inicio + timedelta(weeks=2 * veces),
                               'MONTHLY': lambda: eventos.sumar_meses(inicio, veces)}[frecuencia]()
                     datos['hasta'] = ultimo.isoformat()
             elif frecuencia == 'YEARLY' and cada_uno and 'COUNT' not in reglas:
