@@ -1786,6 +1786,62 @@ function iniciarFormularioRecordatorio(raiz, canales, alCrear) {
   });
 }
 
+// Resumen de cada mañana: si lo quiere y a qué hora (entre semana y el fin de semana)
+async function iniciarPreferenciasResumen(raiz) {
+  const form = raiz.querySelector('[data-resumen-form]');
+  if (!form) return;
+  const canal = form.querySelector('[data-resumen-canal]');
+  const errorForm = form.querySelector('[data-resumen-error]');
+  const guardado = form.querySelector('[data-resumen-guardado]');
+
+  function mostrar(datos) {
+    form.elements.activo.checked = datos.activo;
+    form.elements.laborable.value = datos.laborable;
+    form.elements.finde.value = datos.finde;
+    actualizarCampos();
+    if (datos.apagado) {
+      canal.textContent = 'El resumen está desactivado en el servidor para todos.';
+    } else if (!datos.canales.length) {
+      canal.innerHTML = '⚠️ Para recibirlo, conecta Telegram o WhatsApp en <a href="/conectar">Conexiones</a>.';
+    } else {
+      canal.textContent = `Te llega por ${datos.canales.join(' o, si no se puede, por ')}.`;
+    }
+  }
+  function actualizarCampos() {
+    form.querySelectorAll('input[type="time"]').forEach((campo) => {
+      campo.disabled = !form.elements.activo.checked;
+      campo.closest('.field').classList.toggle('is-apagado', campo.disabled);
+    });
+  }
+
+  try {
+    mostrar(await pedirJson('/api/resumen'));
+  } catch (error) {
+    errorForm.textContent = 'No se pudieron cargar tus preferencias del resumen.';
+  }
+  form.elements.activo.addEventListener('change', actualizarCampos);
+  form.addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    errorForm.textContent = '';
+    guardado.hidden = true;
+    try {
+      mostrar(await pedirJson('/api/resumen', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activo: form.elements.activo.checked,
+          laborable: form.elements.laborable.value,
+          finde: form.elements.finde.value,
+        }),
+      }));
+      guardado.hidden = false;
+      setTimeout(() => { guardado.hidden = true; }, 2500);
+    } catch (error) {
+      errorForm.textContent = error.message;
+    }
+  });
+}
+
 async function renderizarRecordatorios() {
   const raiz = document.querySelector('#reminders-app');
   if (!raiz) {
@@ -1803,6 +1859,7 @@ async function renderizarRecordatorios() {
   const campoGrupo = raiz.querySelector('[data-reminder-grupo]');
   campoGrupo.hidden = !rellenarSelectorGrupo(campoGrupo.querySelector('select'), 'recordatorios', null);
   iniciarFormularioRecordatorio(raiz, canales, () => recargar());
+  iniciarPreferenciasResumen(raiz);
 
   async function recargar() {
     let recordatorios = [];

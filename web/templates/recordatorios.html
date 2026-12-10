@@ -58,6 +58,34 @@
         </form>
     </section>
 
+    <section class="card" id="resumen-manana" data-resumen-preferencias>
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">☀️ Resumen de cada mañana</h2>
+                <p class="card-text">El bot te manda lo que tienes ese día: eventos, tareas y recordatorios.</p>
+            </div>
+        </div>
+        <form class="reminder-form resumen-form" data-resumen-form>
+            <label class="resumen-activo reminder-field-wide">
+                <input type="checkbox" name="activo"> Quiero recibir el resumen
+            </label>
+            <label class="field">
+                <span>De lunes a viernes, a las</span>
+                <input class="input" type="time" name="laborable" required>
+            </label>
+            <label class="field">
+                <span>Sábados y domingos, a las</span>
+                <input class="input" type="time" name="finde" required>
+            </label>
+            <p class="card-text reminder-field-wide" data-resumen-canal></p>
+            <p class="event-form-error reminder-field-wide" data-resumen-error></p>
+            <div class="event-form-actions reminder-field-wide">
+                <button type="submit" class="btn btn-primary">Guardar</button>
+                <span class="resumen-guardado" data-resumen-guardado hidden>✓ Guardado</span>
+            </div>
+        </form>
+    </section>
+
     <section class="stats stats-compact" aria-label="Resumen">
         <div class="stat stat-accent">
             <span class="stat-label">Pendientes</span>

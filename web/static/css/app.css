@@ -4533,3 +4533,28 @@ html.cargando-datos .carga-datos {
 .conexion-enlace:hover {
     background: var(--surface-hover);
 }
+
+/* Resumen de cada mañana (Recordatorios) */
+.resumen-activo {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.resumen-activo input {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--accent, currentColor);
+}
+
+.resumen-form .field.is-apagado {
+  opacity: 0.5;
+}
+
+.resumen-guardado {
+  align-self: center;
+  color: var(--success, #2e9e5b);
+  font-weight: 600;
+}

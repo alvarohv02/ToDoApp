@@ -1,12 +1,16 @@
 """Resumen de buenos días: lo que hay ese día, enviado solo a una hora fija.
 
-Por defecto a las 8:00 de lunes a viernes y a las 10:00 los fines de semana, por WhatsApp si se
-puede (has escrito al bot en las últimas 24 h) y si no por Telegram.
+Cada usuario elige en Recordatorios si lo quiere y a qué hora (una para lunes a viernes y otra para el fin
+de semana). Por defecto, a las 8:00 entre semana y a las 10:00 los fines de semana (RESUMEN_HORA_LABORABLE
+y RESUMEN_HORA_FINDE del .env). Llega por WhatsApp si se puede (has escrito al bot en las últimas 24 h) y si
+no por Telegram.
 Si el servidor estaba apagado a esa hora, se envía al arrancar (hasta MARGEN después).
 """
 from datetime import datetime, timedelta
+import json
 import logging
 import os
+import re
 import threading
 import time
 
@@ -22,6 +26,38 @@ log = logging.getLogger(__name__)
 INTERVALO = 30  # segundos entre comprobaciones
 MARGEN = timedelta(hours=3)  # pasado este tiempo ya no tiene sentido mandarlo
 AJUSTE = 'resumen_enviado'
+
+
+def _por_defecto(finde):
+    valor = os.getenv('RESUMEN_HORA_FINDE', '10:00') if finde else os.getenv('RESUMEN_HORA_LABORABLE', '08:00')
+    valor = valor.strip()
+    return valor if re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', valor) else ('10:00' if finde else '08:00')
+
+
+def preferencias(usuario_id):
+    """{'activo': bool, 'laborable': 'HH:MM', 'finde': 'HH:MM'} del resumen de ese usuario."""
+    try:
+        guardadas = json.loads(db.leer_ajuste(f'resumen:{usuario_id}') or '{}')
+    except ValueError:
+        guardadas = {}
+    return {'activo': bool(guardadas.get('activo', True)),
+            'laborable': guardadas.get('laborable') or _por_defecto(False),
+            'finde': guardadas.get('finde') or _por_defecto(True)}
+
+
+def guardar_preferencias(usuario_id, datos):
+    """Guarda si quiere el resumen y a qué horas. Lanza DatosNoValidos si una hora no vale."""
+    nuevas = preferencias(usuario_id)
+    if 'activo' in datos:
+        nuevas['activo'] = bool(datos['activo'])
+    for campo, nombre in (('laborable', 'de lunes a viernes'), ('finde', 'del fin de semana')):
+        if campo in datos:
+            valor = str(datos[campo] or '').strip()[:5]
+            if not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', valor):
+                raise db.DatosNoValidos(f'La hora {nombre} no es válida (usa HH:MM)')
+            nuevas[campo] = valor
+    db.guardar_ajuste(f'resumen:{usuario_id}', json.dumps(nuevas))
+    return nuevas
 
 
 def _hora(dia):
@@ -83,11 +119,19 @@ def _enviar_a_alguno(chats, texto):
     return None
 
 
+def _chats_resumen(usuario):
+    """Su WhatsApp y, si no se puede, su Telegram."""
+    chats = usuarios.chats_de(usuario)
+    return [c for c in chats if not c.startswith('tg:')][:1] + [c for c in chats if c.startswith('tg:')][:1]
+
+
 def comprobar(ahora=None):
-    """Envía el resumen de hoy si ya es la hora y aún no se ha enviado. Devuelve a quién se ha enviado."""
+    """Envía el resumen de hoy a quien ya le toque y aún no lo tenga. Devuelve a quién se ha enviado."""
     if os.getenv('RESUMEN_DIARIO', 'true').lower() == 'false':
         return []
     ahora = ahora or datetime.now()
+    if db.hay_usuarios() and not os.getenv('RESUMEN_DESTINOS', '').strip():
+        return _comprobar_usuarios(ahora)
     hoy = ahora.date()
     momento = datetime.combine(hoy, _hora(hoy))
     if not momento <= ahora < momento + MARGEN or db.leer_ajuste(AJUSTE) == hoy.isoformat():
@@ -103,6 +147,37 @@ def comprobar(ahora=None):
         else:
             log.warning('No se pudo enviar el resumen por ninguno de: %s', ', '.join(chats))
     log.info('Resumen del día enviado a: %s', ', '.join(enviados) or 'nadie')
+    return enviados
+
+
+def _comprobar_usuarios(ahora):
+    """Cada usuario, a la hora que ha elegido (si lo quiere)."""
+    hoy = ahora.date()
+    enviados = []
+    for usuario in db.listar_usuarios():
+        if usuario.get('estado', 'activo') != 'activo':
+            continue
+        preferencia = preferencias(usuario['id'])
+        if not preferencia['activo']:
+            continue
+        hora = datetime.strptime(preferencia['finde' if hoy.weekday() >= 5 else 'laborable'], '%H:%M').time()
+        momento = datetime.combine(hoy, hora)
+        clave = f'resumen_enviado:{usuario["id"]}'
+        # (AJUSTE: el de cuando había una sola hora para todos, para no repetirlo el día que se cambia)
+        if not momento <= ahora < momento + MARGEN or hoy.isoformat() in (db.leer_ajuste(clave), db.leer_ajuste(AJUSTE)):
+            continue
+        chats = _chats_resumen(usuario)
+        if not chats:
+            continue
+        # Se apunta antes de enviar: si un envío falla no se reintenta cada 30 segundos durante horas
+        db.guardar_ajuste(clave, hoy.isoformat())
+        enviado = _enviar_a_alguno(chats, asistente.resumen_del_dia(chats[0], hoy))
+        if enviado:
+            enviados.append(enviado)
+        else:
+            log.warning('No se pudo enviar el resumen por ninguno de: %s', ', '.join(chats))
+    if enviados:
+        log.info('Resumen del día enviado a: %s', ', '.join(enviados))
     return enviados
 
 

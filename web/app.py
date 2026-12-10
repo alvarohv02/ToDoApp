@@ -337,6 +337,21 @@ def recordatorios_canales():
     return jsonify(canales_recordatorio())
 
 
+@app.route('/api/resumen', methods=['GET', 'PUT'])
+def resumen_api():
+    """Si el usuario quiere el resumen de cada mañana y a qué hora (entre semana y el fin de semana)."""
+    if request.method == 'PUT':
+        try:
+            preferencias = resumen.guardar_preferencias(g.usuario['id'], request.get_json(silent=True) or {})
+        except db.DatosNoValidos as error:
+            return jsonify({'error': error.mensaje}), 400
+    else:
+        preferencias = resumen.preferencias(g.usuario['id'])
+    chats = resumen._chats_resumen(g.usuario)
+    return jsonify({**preferencias, 'canales': ['Telegram' if c.startswith('tg:') else 'WhatsApp' for c in chats],
+                    'apagado': os.getenv('RESUMEN_DIARIO', 'true').lower() == 'false'})
+
+
 @app.route('/api/recordatorios/<int:recordatorio_id>', methods=['PUT', 'DELETE'])
 def recordatorio_api(recordatorio_id):
     recordatorio = db.obtener_recordatorio(recordatorio_id)
