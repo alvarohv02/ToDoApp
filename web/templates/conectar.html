@@ -148,15 +148,16 @@
         <details class="conexion-anadir" {% if not correos or error and request.form.get('accion') == 'correo_anadir' %}open{% endif %}>
             <summary class="btn btn-soft">+ Añadir {{ 'otra cuenta' if correos else 'una cuenta de correo' }}</summary>
 
-            <p class="card-text">No se usa tu contraseña normal, sino una <strong>contraseña de aplicación</strong>: una clave
-                aparte que tu correo crea para que otra app pueda leerlo, y que puedes borrar cuando quieras. ¿Qué correo tienes?</p>
+            <p class="card-text">¿Qué correo tienes? Debajo te explico de dónde sacar cada dato.</p>
             <div class="conexion-proveedores" role="radiogroup" aria-label="Tu correo">
                 {% for clave, texto in [('gmail', 'Gmail'), ('icloud', 'iCloud'), ('yahoo', 'Yahoo'), ('outlook', 'Outlook / Hotmail'), ('otro', 'Otro (universidad, trabajo…)')] %}
-                <label><input type="radio" name="proveedor" value="{{ clave }}" data-proveedor {% if loop.first %}checked{% endif %}> {{ texto }}</label>
+                <label><input type="radio" name="proveedor" value="{{ clave }}" form="form-correo" data-proveedor {% if clave == (request.form.get('proveedor') if error else '') or (loop.first and not (error and request.form.get('proveedor'))) %}checked{% endif %}> {{ texto }}</label>
                 {% endfor %}
             </div>
 
             <div class="conexion-guia" data-guia="gmail">
+                <p class="card-text">Gmail no deja usar tu contraseña normal: hace falta una <strong>contraseña de
+                    aplicación</strong>, una clave aparte para esta app que puedes borrar cuando quieras.</p>
                 <ol class="pasos">
                     <li>Tu cuenta de Google necesita la <strong>verificación en dos pasos</strong>. Actívala en
                         <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">myaccount.google.com → Verificación en dos pasos</a>
@@ -189,15 +190,23 @@
                     Reenvío) y conecta ese Gmail.</p>
             </div>
             <div class="conexion-guia" data-guia="otro" hidden>
-                <ol class="pasos">
-                    <li>Busca en la ayuda de tu correo «<strong>IMAP</strong>»: te dirá el <strong>servidor IMAP</strong>
-                        (algo como <code>imap.tucorreo.es</code>) y si hace falta una contraseña de aplicación.</li>
-                    <li>Si tu correo es de Google (aunque la dirección sea de tu universidad), elige <em>Gmail</em> arriba.</li>
-                    <li>Escribe aquí abajo tu dirección, la contraseña (de aplicación, si la pide) y el servidor.</li>
-                </ol>
+                <p class="card-text">Antes de nada: si al entrar en el correo web de tu universidad o trabajo ves
+                    <strong>Gmail</strong>, elige <em>Gmail</em> arriba. Si ves <strong>Outlook</strong> (Microsoft 365),
+                    no se puede conectar (mira la opción <em>Outlook / Hotmail</em>).</p>
+                <ul class="pasos">
+                    <li><strong>Dirección:</strong> la completa, p. ej. <code>nombre.apellido@alumnos.tuuni.es</code>.</li>
+                    <li><strong>Contraseña:</strong> casi siempre, la misma con la que entras en el correo web de tu universidad o
+                        trabajo. Solo si allí tienes la verificación en dos pasos y te deja crear «contraseñas de aplicación»,
+                        crea una y usa esa.</li>
+                    <li><strong>Servidor IMAP:</strong> déjalo vacío y lo busco yo. Si no lo encuentro, búscalo en la ayuda del
+                        correo de tu centro («configurar correo en Thunderbird / en el móvil»): es el <strong>servidor de
+                        entrada</strong> o <strong>IMAP</strong>, algo como <code>correo.tuuni.es</code> o
+                        <code>imap.tuuni.es</code>.</li>
+                    <li>Si para entrar no vale la dirección completa sino solo lo de antes de la @, también lo pruebo yo.</li>
+                </ul>
             </div>
 
-            <form method="post" action="/conectar#correo" class="cuenta-form conexion-form" data-form-correo>
+            <form method="post" action="/conectar#correo" class="cuenta-form conexion-form" id="form-correo" data-form-correo>
                 <input type="hidden" name="accion" value="correo_anadir">
                 <label class="field">
                     <span>Tu dirección de correo</span>
@@ -205,12 +214,12 @@
                            value="{{ request.form.get('direccion', '') if error }}" placeholder="lucia@gmail.com">
                 </label>
                 <label class="field">
-                    <span>Contraseña de aplicación</span>
+                    <span data-etiqueta-clave>Contraseña de aplicación</span>
                     <input class="input" type="password" name="clave" required maxlength="200" autocomplete="off"
                            placeholder="abcd efgh ijkl mnop">
                 </label>
                 <label class="field" data-campo-servidor hidden>
-                    <span>Servidor IMAP</span>
+                    <span>Servidor IMAP <small>(opcional: si lo dejas vacío, lo busco yo)</small></span>
                     <input class="input" name="servidor" maxlength="120" autocapitalize="none" autocorrect="off" spellcheck="false"
                            value="{{ request.form.get('servidor', '') if error }}" placeholder="imap.tucorreo.es">
                 </label>

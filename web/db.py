@@ -369,6 +369,9 @@ def init_db():
             )
             '''
         )
+        # Usuario para entrar al correo, si no es la dirección completa (en algunas universidades, lo de antes de la @)
+        if 'usuario_imap' not in {f[1] for f in connection.execute('PRAGMA table_info(correo_cuentas)')}:
+            connection.execute("ALTER TABLE correo_cuentas ADD COLUMN usuario_imap TEXT NOT NULL DEFAULT ''")
         # Permiso de Google Calendar de cada usuario (el token de renovación va cifrado). client_id: la
         # app de Google con la que se dio (el token solo sirve con ella)
         connection.execute(
@@ -1449,11 +1452,11 @@ def correo_cuentas(usuario_id=None):
     return [dict(f) for f in filas]
 
 
-def crear_correo_cuenta(usuario_id, nombre, direccion, clave_cifrada, servidor, puerto=993):
+def crear_correo_cuenta(usuario_id, nombre, direccion, clave_cifrada, servidor, puerto=993, usuario_imap=''):
     with get_db_connection() as connection:
         cursor = connection.execute(
-            'INSERT INTO correo_cuentas (usuario_id, nombre, direccion, clave_cifrada, servidor, puerto) '
-            'VALUES (?, ?, ?, ?, ?, ?)', (usuario_id, nombre, direccion, clave_cifrada, servidor, puerto))
+            'INSERT INTO correo_cuentas (usuario_id, nombre, direccion, clave_cifrada, servidor, puerto, usuario_imap) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)', (usuario_id, nombre, direccion, clave_cifrada, servidor, puerto, usuario_imap))
         connection.commit()
     return cursor.lastrowid
 

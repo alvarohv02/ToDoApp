@@ -3872,17 +3872,20 @@ function iniciarConexiones() {
   const raiz = document.querySelector('#conexiones-app');
   if (!raiz) return;
 
-  // Correo: las instrucciones del proveedor elegido; el servidor solo hace falta en «Otro»
+  // Correo: las instrucciones del proveedor elegido; el servidor solo se puede escribir en «Otro» (y es opcional)
   const formCorreo = raiz.querySelector('[data-form-correo]');
   const campoServidor = raiz.querySelector('[data-campo-servidor]');
+  const etiquetaClave = raiz.querySelector('[data-etiqueta-clave]');
   function elegirProveedor() {
     const elegido = (raiz.querySelector('[data-proveedor]:checked') || {}).value || 'gmail';
     raiz.querySelectorAll('[data-guia]').forEach((guia) => { guia.hidden = guia.dataset.guia !== elegido; });
     if (formCorreo) formCorreo.hidden = elegido === 'outlook';
+    if (etiquetaClave) {
+      etiquetaClave.textContent = elegido === 'otro' ? 'Contraseña de tu correo' : 'Contraseña de aplicación';
+      etiquetaClave.closest('.field').querySelector('input').placeholder = elegido === 'otro' ? 'La de su correo web' : 'abcd efgh ijkl mnop';
+    }
     if (campoServidor) {
-      const conServidor = elegido === 'otro' || Boolean(campoServidor.querySelector('input').value);
-      campoServidor.hidden = !conServidor;
-      campoServidor.querySelector('input').required = elegido === 'otro';
+      campoServidor.hidden = !(elegido === 'otro' || Boolean(campoServidor.querySelector('input').value));
     }
   }
   raiz.querySelectorAll('[data-proveedor]').forEach((radio) => radio.addEventListener('change', elegirProveedor));

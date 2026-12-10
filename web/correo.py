@@ -68,6 +68,7 @@ def _de_la_base(fila):
         'id': f'c{fila["id"]}',
         'nombre': fila['nombre'],
         'usuario': fila['direccion'],
+        'login': fila.get('usuario_imap') or '',  # si para entrar no vale la dirección completa
         'clave': cifrado.descifrar(fila['clave_cifrada']),
         'servidor': fila['servidor'],
         'ip': '',
@@ -160,33 +161,64 @@ def anadir_cuenta(usuario_id, direccion, clave, servidor='', nombre=''):
         raise DatosNoValidos('Outlook y Hotmail ya no dejan conectar su correo así (Microsoft quitó las contraseñas '
                              'de aplicación para IMAP). Si reenvías ese correo a un Gmail, puedes conectar el Gmail.')
     if not clave or len(clave) > 200:
-        raise DatosNoValidos('Falta la contraseña de aplicación')
-    if not servidor:
-        raise DatosNoValidos('No conozco el servidor de ese correo: escríbelo (lo pone en la ayuda de tu correo, '
-                             'suele ser imap.tudominio)')
+        raise DatosNoValidos('Falta la contraseña')
     if len(cuentas(usuario_id)) >= MAX_CUENTAS:
         raise DatosNoValidos(f'Puedes tener como mucho {MAX_CUENTAS} cuentas de correo')
     if any(c['usuario'].lower() == direccion for c in cuentas(usuario_id)):
         raise DatosNoValidos('Esa cuenta ya está conectada')
-    _comprobar_servidor(servidor)
+    if servidor:
+        _comprobar_servidor(servidor)
+    else:
+        servidor = _buscar_servidor(dominio)
 
-    cuenta = {'id': 'nueva', 'nombre': nombre, 'usuario': direccion, 'clave': clave, 'servidor': servidor,
-              'ip': '', 'puerto': 993}
-    try:
-        _cerrar(_conectar(cuenta))
-    except DatosNoValidos:
-        raise
-    except Exception as error:
-        log.info('No se pudo conectar el correo de %s (%s): %s', direccion, servidor, error)
-        if _es_error_de_clave(error):
-            raise DatosNoValidos('El correo no acepta esa contraseña. Tiene que ser una contraseña de aplicación '
-                                 '(no la normal) y, en Gmail, con IMAP activado') from None
-        raise DatosNoValidos(f'No he podido conectar con {servidor}: {_mensaje_error(error)}') from None
+    cuenta = {'id': 'nueva', 'nombre': nombre, 'usuario': direccion, 'login': '', 'clave': clave,
+              'servidor': servidor, 'ip': '', 'puerto': 993}
+    # Casi todos entran con la dirección completa; algunos (como varias universidades), solo con lo de antes de la @
+    conocido = servidor in SERVIDORES.values() or re.search(r'(?:office365|outlook)\.com$', servidor)
+    for login in dict.fromkeys([direccion] if conocido else [direccion, local]):
+        cuenta['login'] = login
+        try:
+            _cerrar(_conectar(cuenta))
+            break
+        except DatosNoValidos:
+            raise
+        except Exception as error:
+            log.info('No se pudo conectar el correo de %s (%s) como %s: %s', direccion, servidor, login, error)
+            if not _es_error_de_clave(error):
+                raise DatosNoValidos(f'No he podido conectar con {servidor}: {_mensaje_error(error)}') from None
+    else:
+        raise DatosNoValidos(_mensaje_clave_mala(servidor))
 
-    nuevo_id = db.crear_correo_cuenta(usuario_id, nombre, direccion, cifrado.cifrar(clave), servidor)
+    nuevo_id = db.crear_correo_cuenta(usuario_id, nombre, direccion, cifrado.cifrar(clave), servidor,
+                                      usuario_imap='' if cuenta['login'] == direccion else cuenta['login'])
     guardada = _de_la_base(next(f for f in db.correo_cuentas(usuario_id) if f['id'] == nuevo_id))
     threading.Thread(target=_revisar, args=(guardada,), daemon=True).start()  # sus no leídos, ya
     return {'id': guardada['id'], 'nombre': nombre, 'usuario': direccion}
+
+
+def _buscar_servidor(dominio):
+    """Si no se sabe el servidor, prueba los nombres de siempre (imap.dominio, correo.dominio, mail.dominio)."""
+    for servidor in (f'imap.{dominio}', f'correo.{dominio}', f'mail.{dominio}'):
+        try:
+            _comprobar_servidor(servidor)
+            conexion = imaplib.IMAP4_SSL(servidor, 993, ssl_context=ssl.create_default_context(), timeout=8)
+        except Exception:
+            continue
+        _cerrar(conexion)
+        return servidor
+    raise DatosNoValidos('No he encontrado solo el servidor de tu correo: escríbelo en «Servidor IMAP». Lo pone en la '
+                         'ayuda de tu correo como «servidor de entrada» o «IMAP» (algo como correo.tudominio.es)')
+
+
+def _mensaje_clave_mala(servidor):
+    if servidor in SERVIDORES.values():
+        return ('El correo no acepta esa contraseña. Tiene que ser una contraseña de aplicación '
+                '(no la normal) y, en Gmail, con IMAP activado')
+    if re.search(r'(?:office365|outlook)\.com$', servidor):
+        return ('Ese correo es de Microsoft, que ya no deja conectarlo con una contraseña. Si lo reenvías a un Gmail, '
+                'puedes conectar el Gmail')
+    return ('El correo no acepta esa contraseña. Usa la misma con la que entras en su correo web (la de tu universidad '
+            'o trabajo). Si allí tienes activada la verificación en dos pasos, puede que pida una contraseña de aplicación')
 
 
 def borrar_cuenta(usuario_id, ident):
@@ -226,7 +258,7 @@ def _conectar(cuenta):
         conexion = _IMAPPorIP(cuenta['ip'], cuenta['servidor'], cuenta['puerto'], contexto, 30)
     else:
         conexion = imaplib.IMAP4_SSL(cuenta['servidor'], cuenta['puerto'], ssl_context=contexto, timeout=30)
-    conexion.login(cuenta['usuario'], cuenta['clave'])
+    conexion.login(cuenta.get('login') or cuenta['usuario'], cuenta['clave'])
     return conexion
 
 
