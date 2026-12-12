@@ -48,6 +48,30 @@ def encargado_del_grupo(elemento):
     return de_pila[0] if len(de_pila) == 1 else None
 
 
+# --- ¿Le toca? (para saber quién ve una tarea de grupo) ----------------------------------------------
+
+_VARIOS = re.compile(r'\s*[,;/&+]\s*|\s+(?:y|e)\s+', re.IGNORECASE)
+
+
+def le_toca(persona, usuario, miembros):
+    """True si «persona» (lo escrito en «Persona encargada») es ese usuario del grupo.
+
+    Vale con que sea uno de los encargados («Lucía y Pablo»). Si hay dos miembros con ese nombre, la ven los dos.
+    """
+    persona = (persona or '').strip()
+    menciones = [m.lower() for m in MENCION.findall(persona)]
+    if menciones:
+        return usuario['usuario'].lower() in menciones
+    for parte in {persona, *_VARIOS.split(persona)}:
+        exactos = [m['id'] for m in miembros if _igual(parte, m['nombre']) or _igual(parte, m['usuario'])]
+        if exactos:
+            if usuario['id'] in exactos:
+                return True
+        elif (normalizar(usuario['nombre']).split() or [''])[0] == normalizar(parte).strip():
+            return True
+    return False
+
+
 # --- ¿Es urgente? -------------------------------------------------------------------------------
 
 def _momento(fecha, hora, por_defecto):

@@ -56,7 +56,7 @@ def init_db():
         # Cada tarea es de un usuario. Las de antes de haber usuarios (sin dueño) son del administrador
         if 'usuario_id' not in columnas:
             connection.execute('ALTER TABLE tareas ADD COLUMN usuario_id INTEGER')
-        # Tarea compartida con un grupo (familia): la ven y la cambian todos sus miembros
+        # Tarea compartida con un grupo (familia): quién la ve lo decide _con_permiso
         if 'grupo_id' not in columnas:
             connection.execute('ALTER TABLE tareas ADD COLUMN grupo_id INTEGER')
         connection.execute('CREATE INDEX IF NOT EXISTS idx_tareas_fecha_limite ON tareas (fecha_limite)')
@@ -175,11 +175,37 @@ def init_db():
         columnas = {fila['name'] for fila in connection.execute('PRAGMA table_info(carpetas)')}
         if 'grupo_id' not in columnas:
             connection.execute('ALTER TABLE carpetas ADD COLUMN grupo_id INTEGER')
+        # Qué ha elegido ver en una carpeta de grupo quien puede ver todas sus tareas: solo_mias 1 = solo las
+        # suyas, 0 = todas aunque en el grupo haya elegido solo las suyas; sin fila, lo mismo que en el grupo
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS carpeta_solo_mias (
+                usuario_id INTEGER NOT NULL,
+                carpeta_id INTEGER NOT NULL,
+                PRIMARY KEY (usuario_id, carpeta_id)
+            )
+            '''
+        )
+        if 'solo_mias' not in {fila['name'] for fila in connection.execute('PRAGMA table_info(carpeta_solo_mias)')}:
+            connection.execute('ALTER TABLE carpeta_solo_mias ADD COLUMN solo_mias INTEGER NOT NULL DEFAULT 1')
+        # Grupos en los que su administrador ha elegido ver solo sus tareas (salvo en las carpetas que diga otra cosa)
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS grupo_solo_mias (
+                usuario_id INTEGER NOT NULL,
+                grupo_id INTEGER NOT NULL,
+                PRIMARY KEY (usuario_id, grupo_id)
+            )
+            '''
+        )
         # Con carpetas de grupo, el nombre no se repite dentro de cada sitio (lo comprueba _nombre_carpeta)
         connection.execute('DROP INDEX IF EXISTS idx_carpetas_nombre')
         columnas = {fila['name'] for fila in connection.execute('PRAGMA table_info(tareas)')}
         if 'carpeta_compartida' not in columnas:
             connection.execute('ALTER TABLE tareas ADD COLUMN carpeta_compartida INTEGER')
+        # Quién más ve una tarea de grupo: '' (nadie más), 'todos' (todo el grupo) o ids de usuarios ('2,5')
+        if 'visible_para' not in columnas:
+            connection.execute("ALTER TABLE tareas ADD COLUMN visible_para TEXT NOT NULL DEFAULT ''")
         connection.execute('UPDATE tareas SET carpeta_compartida = NULL WHERE carpeta_compartida IS NOT NULL AND '
                            'carpeta_compartida NOT IN (SELECT id FROM carpetas WHERE grupo_id IS NOT NULL)')
         connection.execute(
@@ -450,17 +476,69 @@ def row_to_task(row):
         'usuario_id': row['usuario_id'],
         # Carpeta en la que la ve el usuario actual: la del grupo si está en una, si no la suya personal
         'carpeta_id': row['carpeta_id'] if 'carpeta_id' in row.keys() else None,
+        'visible_para': _leer_visible_para(row['visible_para']) if row['grupo_id'] else [],
     }
+
+
+def _leer_visible_para(texto):
+    """'' -> [], 'todos' -> 'todos', '2,5' -> [2, 5]."""
+    return 'todos' if texto == 'todos' else [int(i) for i in (texto or '').split(',') if i.isdigit()]
+
+
+def _con_permiso(tareas, con_preferencia=False):
+    """Solo las tareas que puede ver el usuario actual, con 'mia' puesto en cada una.
+
+    Una tarea de grupo la ven: el administrador del grupo y quien creó su carpeta (todas); quien la creó; su
+    persona encargada, y a quien se le haya dado permiso (visible_para). Con con_preferencia, además, quien puede
+    verlas todas y ha elegido «Solo las mías» se queda solo con las suyas: lo que diga la carpeta y, si no dice
+    nada, lo que haya elegido el administrador para todo el grupo.
+    """
+    if not any(t['grupo_id'] for t in tareas) or id_dueno() is None:
+        return [dict(t, mia=True) for t in tareas]
+    import asignaciones  # se importa aquí para no crear un ciclo de importaciones
+    usuario = _usuario.get() or obtener_usuario(id_dueno())
+    yo = usuario['id']
+    with get_db_connection() as connection:
+        mis_carpetas = {f[0] for f in connection.execute(
+            'SELECT id FROM carpetas WHERE grupo_id IS NOT NULL AND usuario_id = ?', (yo,))}
+        en_carpeta = {f[0]: bool(f[1]) for f in connection.execute(
+            'SELECT carpeta_id, solo_mias FROM carpeta_solo_mias WHERE usuario_id = ?', (yo,))}
+        administro = {f[0] for f in connection.execute('SELECT id FROM grupos WHERE creado_por = ?', (yo,))}
+        en_grupo = {f[0] for f in connection.execute('SELECT grupo_id FROM grupo_solo_mias WHERE usuario_id = ?', (yo,))}
+    miembros, visibles = {}, []
+    for tarea in tareas:
+        grupo = tarea['grupo_id']
+        if not grupo:
+            visibles.append(dict(tarea, mia=True))
+            continue
+        if grupo not in miembros:
+            miembros[grupo] = miembros_de(grupo)
+        para = tarea['visible_para']
+        mia = para == 'todos' or yo in para or asignaciones.le_toca(tarea['persona'], usuario, miembros[grupo])
+        ve_todas = grupo in administro or tarea['carpeta_id'] in mis_carpetas
+        creada_por_mi = (tarea['usuario_id'] or id_admin_principal()) == yo
+        if not (mia or ve_todas or creada_por_mi):
+            continue
+        if con_preferencia and ve_todas and not mia:
+            solo_mias = en_carpeta.get(tarea['carpeta_id'])
+            if solo_mias is None:
+                solo_mias = grupo in administro and grupo in en_grupo
+            if solo_mias:
+                continue
+        visibles.append(dict(tarea, mia=mia))
+    return visibles
 
 
 # Columnas de una tarea, con la carpeta en la que la tiene el usuario actual (parámetro: _id_carpetas())
 _COLUMNAS_TAREA = '''id, nombre, importancia, fecha_limite, hora_limite, status, fecha, persona, grupo_id, usuario_id,
-    COALESCE(carpeta_compartida,
+    visible_para, COALESCE(carpeta_compartida,
              (SELECT tc.carpeta_id FROM tarea_carpetas tc WHERE tc.tarea_id = tareas.id AND tc.usuario_id = ?))
         AS carpeta_id'''
 
 
-def fetch_all_tasks():
+def fetch_all_tasks(todas=False):
+    """Las tareas que ve el usuario actual, respetando las carpetas en las que ha elegido «Solo las mías»
+    (con todas=True, también las que así no quiere ver: la página de Tareas las esconde ella)."""
     condicion, parametros = _filtro_dueno('tareas')
     with get_db_connection() as connection:
         rows = connection.execute(
@@ -479,10 +557,16 @@ def fetch_all_tasks():
             (_id_carpetas(), *parametros),
         ).fetchall()
 
-    return [row_to_task(row) for row in rows]
+    return _con_permiso([row_to_task(row) for row in rows], con_preferencia=not todas)
 
 
 def fetch_task(task_id):
+    """La tarea, o None si no existe o el usuario actual no puede verla."""
+    tarea = _fetch_task_sin_permiso(task_id)
+    return next(iter(_con_permiso([tarea])), None) if tarea else None
+
+
+def _fetch_task_sin_permiso(task_id):
     condicion, parametros = _filtro_dueno('tareas')
     with get_db_connection() as connection:
         row = connection.execute(
@@ -569,7 +653,22 @@ def build_task_payload(data, existing=None):
         'persona': persona,
         'grupo_id': grupo_id,
         'carpeta_id': carpeta_id,
+        'visible_para': _visible_para(data, existing, grupo_id),
     }
+
+
+def _visible_para(data, existing, grupo_id):
+    """Quién más ve la tarea, como se guarda en la base de datos: '', 'todos' o ids de miembros del grupo."""
+    if not grupo_id:
+        return ''
+    if 'visible_para' in data:
+        pedido = data['visible_para']
+    else:
+        pedido = existing.get('visible_para') if existing.get('grupo_id') == grupo_id else []
+    if pedido == 'todos':
+        return 'todos'
+    ids = {str(i) for i in pedido} if isinstance(pedido, (list, tuple)) else set()
+    return ','.join(str(m['id']) for m in miembros_de(grupo_id) if str(m['id']) in ids)
 
 
 def insert_task(data):
@@ -579,10 +678,10 @@ def insert_task(data):
         connection.execute(
             '''
             INSERT INTO tareas (id, nombre, importancia, fecha_limite, hora_limite, status, fecha, persona, usuario_id,
-                                grupo_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                grupo_id, visible_para)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''',
-            (*(task[campo] for campo in CAMPOS), id_dueno(), task['grupo_id']),
+            (*(task[campo] for campo in CAMPOS), id_dueno(), task['grupo_id'], task['visible_para']),
         )
         _poner_en_carpeta(connection, task['id'], task['carpeta_id'], task['grupo_id'])
         connection.commit()
@@ -592,7 +691,8 @@ def insert_task(data):
 
 
 def update_task(task_id, data):
-    """Devuelve la tarea actualizada o None si no existe."""
+    """Devuelve la tarea actualizada o None si no existe. Si con el cambio el usuario deja de verla (por
+    ejemplo, se la pasa a otro), la devuelve con 'oculta'."""
     existing = fetch_task(task_id)
     if existing is None:
         return None
@@ -606,7 +706,7 @@ def update_task(task_id, data):
             f'''
             UPDATE tareas
             SET nombre = ?, importancia = ?, fecha_limite = ?, hora_limite = ?, status = ?, fecha = ?, persona = ?,
-                grupo_id = ?
+                grupo_id = ?, visible_para = ?
             WHERE id = ? AND {condicion}
             ''',
             (
@@ -618,6 +718,7 @@ def update_task(task_id, data):
                 task['fecha'],
                 task['persona'],
                 task['grupo_id'],
+                task['visible_para'],
                 task['id'],
                 *parametros,
             ),
@@ -626,7 +727,7 @@ def update_task(task_id, data):
             _poner_en_carpeta(connection, task_id, task['carpeta_id'], task['grupo_id'])
         connection.commit()
 
-    return fetch_task(task_id)
+    return fetch_task(task_id) or dict(_fetch_task_sin_permiso(task_id) or task, mia=False, oculta=True)
 
 
 def delete_task(task_id):
@@ -646,7 +747,7 @@ def delete_task(task_id):
 # --- Carpetas de tareas ---------------------------------------------------------------
 # Una carpeta es solo de quien la crea o de un grupo. En las personales cada usuario coloca sus tareas
 # (una tarea está como mucho en una carpeta de cada usuario). Lo que está en una carpeta de grupo es del
-# grupo: la carpeta y sus tareas las ven y las cambian todos sus miembros.
+# grupo: la carpeta la ven todos sus miembros, y sus tareas, quien diga _con_permiso.
 
 MAX_CARPETAS = 50
 
@@ -662,9 +763,25 @@ def _carpetas_visibles():
     return f'((usuario_id = ? AND grupo_id IS NULL) OR {grupos})', [_id_carpetas(), *de_grupos]
 
 
+# Columnas de una carpeta, con lo que puede ver y ha elegido ver en ella el usuario actual
+# (tres parámetros: _id_carpetas() las tres veces)
+_COLUMNAS_CARPETA = '''id, nombre, grupo_id, usuario_id,
+    (SELECT s.solo_mias FROM carpeta_solo_mias s WHERE s.carpeta_id = carpetas.id AND s.usuario_id = ?) AS elegido,
+    EXISTS (SELECT 1 FROM grupos g WHERE g.id = carpetas.grupo_id AND g.creado_por = ?) AS administro,
+    EXISTS (SELECT 1 FROM grupo_solo_mias gs WHERE gs.grupo_id = carpetas.grupo_id AND gs.usuario_id = ?) AS grupo_solo_mias'''
+
+
 def _carpeta_a_dict(fila):
     carpeta = dict(fila)
     carpeta['mia'] = carpeta.pop('usuario_id') == _id_carpetas()  # la ha creado el usuario actual
+    # En las de grupo, todas sus tareas solo las ven el administrador del grupo y quien la creó, y pueden
+    # elegir ver solo las suyas
+    administro = carpeta.pop('administro')
+    elegido, del_grupo = carpeta.pop('elegido'), bool(carpeta.pop('grupo_solo_mias') and administro)
+    carpeta['ver_todas'] = bool(carpeta['grupo_id'] and (carpeta['mia'] or administro))
+    # ver: 'grupo' (lo mismo que se ha elegido para el grupo), 'todas' o 'mias'; solo_mias: lo que resulta
+    carpeta['ver'] = 'grupo' if elegido is None or not carpeta['ver_todas'] else ('mias' if elegido else 'todas')
+    carpeta['solo_mias'] = bool(carpeta['ver_todas'] and (elegido if elegido is not None else del_grupo))
     return carpeta
 
 
@@ -672,16 +789,16 @@ def listar_carpetas():
     condicion, parametros = _carpetas_visibles()
     with get_db_connection() as connection:
         filas = connection.execute(
-            f'SELECT id, nombre, grupo_id, usuario_id FROM carpetas WHERE {condicion} ORDER BY nombre COLLATE NOCASE',
-            parametros).fetchall()
+            f'SELECT {_COLUMNAS_CARPETA} FROM carpetas WHERE {condicion} ORDER BY nombre COLLATE NOCASE',
+            (_id_carpetas(), _id_carpetas(), _id_carpetas(), *parametros)).fetchall()
     return [_carpeta_a_dict(f) for f in filas]
 
 
 def obtener_carpeta(carpeta_id):
     condicion, parametros = _carpetas_visibles()
     with get_db_connection() as connection:
-        fila = connection.execute(f'SELECT id, nombre, grupo_id, usuario_id FROM carpetas WHERE id = ? AND {condicion}',
-                                  (carpeta_id, *parametros)).fetchone()
+        fila = connection.execute(f'SELECT {_COLUMNAS_CARPETA} FROM carpetas WHERE id = ? AND {condicion}',
+                                  (_id_carpetas(), _id_carpetas(), _id_carpetas(), carpeta_id, *parametros)).fetchone()
     return _carpeta_a_dict(fila) if fila else None
 
 
@@ -776,6 +893,45 @@ def cambiar_carpeta(carpeta_id, datos):
     return obtener_carpeta(carpeta_id)
 
 
+def ver_en_carpeta(carpeta_id, ver):
+    """Qué ve el usuario actual en esa carpeta: 'todas', 'mias' o 'grupo' (lo mismo que en todo el grupo).
+    Devuelve la carpeta, o None si no la ve."""
+    carpeta = obtener_carpeta(carpeta_id)
+    if carpeta is None:
+        return None
+    if ver not in ('todas', 'mias', 'grupo'):
+        raise DatosNoValidos('Elige ver todas las tareas, solo las tuyas o lo mismo que en el grupo')
+    if not carpeta['ver_todas']:
+        raise DatosNoValidos('Solo el administrador del grupo y quien creó la carpeta pueden elegir qué tareas ver')
+    with get_db_connection() as connection:
+        if ver == 'grupo':
+            connection.execute('DELETE FROM carpeta_solo_mias WHERE usuario_id = ? AND carpeta_id = ?',
+                               (_id_carpetas(), carpeta_id))
+        else:
+            connection.execute('INSERT OR REPLACE INTO carpeta_solo_mias (usuario_id, carpeta_id, solo_mias) VALUES (?, ?, ?)',
+                               (_id_carpetas(), carpeta_id, int(ver == 'mias')))
+        connection.commit()
+    return obtener_carpeta(carpeta_id)
+
+
+def ver_en_grupo(grupo_id, solo_mias):
+    """El administrador del grupo ve todas sus tareas o solo las suyas (las carpetas pueden decir otra cosa)."""
+    grupo = obtener_grupo(grupo_id)
+    yo = id_dueno()
+    if grupo is None or not es_admin_de_grupo(grupo, yo):
+        raise DatosNoValidos('Solo el administrador del grupo puede elegir ver todas sus tareas o solo las suyas')
+    with get_db_connection() as connection:
+        connection.execute('INSERT OR IGNORE INTO grupo_solo_mias (usuario_id, grupo_id) VALUES (?, ?)' if solo_mias
+                           else 'DELETE FROM grupo_solo_mias WHERE usuario_id = ? AND grupo_id = ?', (yo, grupo_id))
+        connection.commit()
+
+
+def grupos_solo_mias():
+    """Ids de los grupos en los que el usuario actual ha elegido ver solo sus tareas."""
+    with get_db_connection() as connection:
+        return {f[0] for f in connection.execute('SELECT grupo_id FROM grupo_solo_mias WHERE usuario_id = ?', (id_dueno(),))}
+
+
 def borrar_carpeta(carpeta_id):
     """Borra la carpeta; sus tareas se quedan, sin carpeta (y las de un grupo, en el grupo).
     Devuelve False si no existe."""
@@ -784,6 +940,7 @@ def borrar_carpeta(carpeta_id):
     with get_db_connection() as connection:
         connection.execute('DELETE FROM tarea_carpetas WHERE carpeta_id = ?', (carpeta_id,))
         connection.execute('UPDATE tareas SET carpeta_compartida = NULL WHERE carpeta_compartida = ?', (carpeta_id,))
+        connection.execute('DELETE FROM carpeta_solo_mias WHERE carpeta_id = ?', (carpeta_id,))
         connection.execute('DELETE FROM carpetas WHERE id = ?', (carpeta_id,))
         connection.commit()
     return True
@@ -1790,6 +1947,8 @@ def borrar_usuario(usuario_id):
         connection.execute('DELETE FROM notas WHERE usuario_id = ? AND grupo_id IS NULL', (usuario_id,))
         connection.executemany('DELETE FROM recordatorios WHERE destino = ?', [(c,) for c in usuario['chats']])
         connection.execute('DELETE FROM tarea_carpetas WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM carpeta_solo_mias WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM grupo_solo_mias WHERE usuario_id = ?', (usuario_id,))
         # Sus carpetas personales; las de grupo se quedan en el grupo
         connection.execute('DELETE FROM carpetas WHERE usuario_id = ? AND grupo_id IS NULL', (usuario_id,))
         # Las tareas que se acaban de borrar tampoco pueden seguir en las carpetas de otros
@@ -1831,7 +1990,7 @@ def chats_ajenos(usuario_id):
 
 # --- Grupos (familias) ----------------------------------------------------------------------
 # Cada tarea, evento o recordatorio puede pertenecer a un grupo: entonces lo ven y lo cambian
-# todos sus miembros, siempre que el grupo comparta ese tipo de cosas.
+# todos sus miembros, siempre que el grupo comparta ese tipo de cosas (las tareas, solo quien diga _con_permiso).
 
 TIPOS_GRUPO = {'tareas': 'Tareas', 'eventos': 'Calendario', 'recordatorios': 'Recordatorios', 'notas': 'Notas'}
 _SUBCONSULTA_GRUPOS = (
@@ -1960,6 +2119,7 @@ def salir_de_grupo(grupo_id, usuario_id):
     y lo que estaba compartido vuelve a ser solo de quien lo creó."""
     with get_db_connection() as connection:
         connection.execute('DELETE FROM grupo_miembros WHERE grupo_id = ? AND usuario_id = ?', (grupo_id, usuario_id))
+        connection.execute('DELETE FROM grupo_solo_mias WHERE grupo_id = ? AND usuario_id = ?', (grupo_id, usuario_id))
         quedan = connection.execute("SELECT COUNT(*) FROM grupo_miembros WHERE grupo_id = ? AND estado = 'miembro'",
                                     (grupo_id,)).fetchone()[0]
         if quedan:

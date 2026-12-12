@@ -91,7 +91,8 @@
             <li>Ninguno todavía.</li>
             {% endfor %}
         </ul>
-        <p class="card-text">Los tuyos se cambian en el servidor (<code>python usuarios.py chats</code>).</p>
+        <p class="card-text">Tu Telegram se conecta en <a href="/conectar#telegram">Conexiones</a>; tu WhatsApp, en el servidor
+            (<code>python usuarios.py chats</code>).</p>
         {% if ventanas_whatsapp %}
         <div class="wa-ventana" id="whatsapp">
             <h3 class="wa-ventana-titulo">¿Puede escribirte el bot por WhatsApp?</h3>
@@ -126,8 +127,10 @@
     <section class="card cuenta-card" id="grupos">
         <h2 class="card-title">Grupos</h2>
         <p class="card-text">Comparte tareas, calendario, recordatorios o notas con tu familia o con quien quieras. Al crear algo
-            eliges si es solo tuyo o de un grupo; lo del grupo lo ven y lo pueden cambiar todos sus miembros, y los
-            recordatorios del grupo avisan a todos.</p>
+            eliges si es solo tuyo o de un grupo. Los eventos, recordatorios y notas del grupo los ven y los pueden cambiar
+            todos sus miembros, y los recordatorios avisan a todos. Cada tarea del grupo la ven su encargado, quien la
+            creó, el administrador del grupo y quien elijas en «Quién más la ve». Quien crea el grupo es su administrador
+            y el único que puede invitar.</p>
         {% if seccion == 'grupos' %}
         {% if mensaje %}<p class="aviso-ok" role="status">{{ mensaje }}</p>{% endif %}
         {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}

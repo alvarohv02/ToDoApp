@@ -242,10 +242,27 @@ def grupos_api():
     if not g.usuario:
         return jsonify([])
     # Con sus miembros, para mencionarlos con @ como encargados
+    solo_mias = db.grupos_solo_mias()
+    # administro / solo_mias: quien administra el grupo ve todas sus tareas y puede elegir ver solo las suyas
     return jsonify([{'id': grupo['id'], 'nombre': grupo['nombre'], 'comparte': grupo['comparte'],
-                     'miembros': [{'id': m['id'], 'nombre': m['nombre'], 'usuario': m['usuario'], 'yo': m['id'] == g.usuario['id']}
+                     'administro': grupo['creado_por'] == g.usuario['id'],
+                     'solo_mias': grupo['creado_por'] == g.usuario['id'] and grupo['id'] in solo_mias,
+                     'miembros': [{'id': m['id'], 'nombre': m['nombre'], 'usuario': m['usuario'], 'yo': m['id'] == g.usuario['id'],
+                                   'admin': m['id'] == grupo['creado_por']}
                                   for m in db.miembros_de(grupo['id'])]}
                     for grupo in db.grupos_de(g.usuario['id'])])
+
+
+@app.route('/api/grupos/<int:grupo_id>/ver', methods=['PUT'])
+def ver_en_grupo_api(grupo_id):
+    """El administrador elige ver todas las tareas del grupo o solo las suyas (las carpetas pueden decir otra cosa)."""
+    if not g.usuario:
+        return jsonify({'error': 'Inicia sesión'}), 401
+    try:
+        db.ver_en_grupo(grupo_id, (request.get_json(silent=True) or {}).get('solo_mias') is True)
+    except db.DatosNoValidos as error:
+        return jsonify({'error': error.mensaje}), 400
+    return jsonify({'id': grupo_id, 'solo_mias': grupo_id in db.grupos_solo_mias()})
 
 
 @app.route('/api/eventos', methods=['GET', 'POST'])
@@ -378,7 +395,8 @@ def recordatorio_api(recordatorio_id):
 @app.route('/api/tareas', methods=['GET', 'POST'])
 def tareas_api():
     if request.method == 'GET':
-        return jsonify(db.fetch_all_tasks())
+        # ?todas=1: también las de las carpetas en las que ha elegido «Solo las mías» (la página de Tareas)
+        return jsonify(db.fetch_all_tasks(todas=request.args.get('todas') == '1'))
 
     payload = request.get_json(silent=True) or {}
 
@@ -416,7 +434,12 @@ def carpeta_api(carpeta_id):
     try:
         # nombre y/o grupo_id (null: solo para quien la creó)
         datos = request.get_json(silent=True) or {}
-        carpeta = db.cambiar_carpeta(carpeta_id, {k: v for k, v in datos.items() if k in ('nombre', 'grupo_id')})
+        cambios = {k: v for k, v in datos.items() if k in ('nombre', 'grupo_id')}
+        carpeta = db.cambiar_carpeta(carpeta_id, cambios) if cambios else db.obtener_carpeta(carpeta_id)
+        # ver: 'todas', 'mias' o 'grupo' (lo elige cada uno para sí, si puede verlas todas); solo_mias, como antes
+        if carpeta is not None and ('ver' in datos or 'solo_mias' in datos):
+            ver = datos.get('ver') or ('mias' if datos.get('solo_mias') is True else 'todas')
+            carpeta = db.ver_en_carpeta(carpeta_id, ver)
     except db.DatosNoValidos as error:
         return jsonify({'error': error.mensaje}), 400
     if carpeta is None:

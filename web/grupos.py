@@ -2,7 +2,8 @@
 
 Cualquier usuario puede crear un grupo y es su administrador: el único que invita a otros (por su nombre de
 usuario) y retira invitaciones. Si sale del grupo, pasa a serlo el miembro que lleva más tiempo. El invitado
-acepta o rechaza desde su página Cuenta. Lo que se comparte en un grupo lo ven y lo pueden cambiar todos sus miembros.
+acepta o rechaza desde su página Cuenta. Lo que se comparte en un grupo lo ven y lo pueden cambiar todos sus miembros
+(salvo las tareas, que las ve quien diga db._con_permiso).
 """
 import re
 import unicodedata

@@ -118,7 +118,9 @@ function normalizarTarea(tarea) {
     fecha: tarea.fecha || new Date().toLocaleDateString(),
     persona: tarea.persona || PERSONA_DEFECTO,
     grupo_id: tarea.grupo_id || null,
-    carpeta_id: tarea.carpeta_id || null
+    carpeta_id: tarea.carpeta_id || null,
+    mia: tarea.mia !== false,  // lo dice el servidor: le toca a este usuario (o no es de un grupo)
+    visible_para: tarea.visible_para || []  // quién más la ve, si es de un grupo: 'todos' o una lista de ids
   };
 }
 
@@ -127,12 +129,16 @@ function normalizarTarea(tarea) {
 function tareaYAviso(datos) {
   const tarea = normalizarTarea(datos);
   Object.defineProperty(tarea, 'aviso', { value: datos.aviso || null, enumerable: false });
+  // Con el cambio, el usuario ha dejado de verla (p. ej., se la ha pasado a otro)
+  Object.defineProperty(tarea, 'oculta', { value: Boolean(datos.oculta), enumerable: false });
   return tarea;
 }
 
-async function cargarTareas() {
+// Con todas, también las de las carpetas en las que se ha elegido «Solo las mías» (la página de Tareas las
+// esconde ella y dice cuántas son)
+async function cargarTareas(todas = false) {
   try {
-    const response = await fetch(API_TASKS_URL);
+    const response = await fetch(todas ? `${API_TASKS_URL}?todas=1` : API_TASKS_URL);
     if (!response.ok) {
       return [];
     }
@@ -1035,6 +1041,32 @@ function guardarFiltroCarpeta(filtro) {
   }
 }
 
+// Filtro por grupo: 'todos', 'personal' (las que no son de ningún grupo) o el id de un grupo
+const CLAVE_FILTRO_GRUPO = 'filtroGrupo';
+
+function leerFiltroGrupo() {
+  try {
+    const guardado = window.localStorage.getItem(CLAVE_FILTRO_GRUPO);
+    if (guardado === 'personal') {
+      return 'personal';
+    }
+    if (/^\d+$/.test(guardado || '')) {
+      return Number(guardado);
+    }
+  } catch (error) {
+    // sin almacenamiento: todos
+  }
+  return 'todos';
+}
+
+function guardarFiltroGrupo(filtro) {
+  try {
+    window.localStorage.setItem(CLAVE_FILTRO_GRUPO, String(filtro));
+  } catch (error) {
+    // no pasa nada si no se puede guardar
+  }
+}
+
 async function peticionCarpeta(url, opciones = {}) {
   const response = await fetch(url, {
     ...opciones,
@@ -1123,10 +1155,11 @@ function renderizarVistaTareas() {
         mostrarModal: false,
         tareaEditando: null,
         indiceEditando: null,
-        nuevaTarea: { nombre: '', importancia: '', fecha_limite: '', hora_limite: '', persona: '', grupo_id: null, carpeta_id: null },
+        nuevaTarea: { nombre: '', importancia: '', fecha_limite: '', hora_limite: '', persona: '', grupo_id: null, carpeta_id: null, visible_para: [] },
         grupos: [],
         carpetas: [],
         filtroCarpeta: leerFiltroCarpeta(),
+        filtroGrupo: leerFiltroGrupo(),
         creandoCarpeta: false,
         nombreCarpetaNueva: '',
         grupoCarpetaNueva: null,
@@ -1140,9 +1173,28 @@ function renderizarVistaTareas() {
     },
 
     computed: {
-      // Las tareas de la carpeta elegida (o todas)
+      // Las tareas del grupo y la carpeta elegidos (o todas)
       tareasVisibles() {
-        return this.tareas.filter((tarea) => this.enFiltro(tarea, this.filtroCarpeta));
+        return this.tareas.filter((tarea) => this.enGrupo(tarea, this.filtroGrupo) && this.enFiltro(tarea, this.filtroCarpeta));
+      },
+
+      // Grupos por los que se puede filtrar: los que comparten tareas y los de las tareas que se ven
+      gruposFiltro() {
+        const grupos = this.gruposParaTareas().map((g) => ({ id: g.id, nombre: g.nombre, solo_mias: Boolean(g.administro && g.solo_mias) }));
+        this.tareas.forEach((tarea) => {
+          if (tarea.grupo_id && !grupos.some((g) => g.id === tarea.grupo_id)) {
+            grupos.push({ id: tarea.grupo_id, nombre: nombreGrupo(tarea.grupo_id) });
+          }
+        });
+        return grupos.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      },
+
+      // Las carpetas del grupo elegido (con «Personales», las que no son de ningún grupo)
+      carpetasVisibles() {
+        if (this.filtroGrupo === 'todos') {
+          return this.carpetas;
+        }
+        return this.carpetas.filter((c) => (this.filtroGrupo === 'personal' ? !c.grupo_id : c.grupo_id === this.filtroGrupo));
       },
 
       // Sin orden elegido, la tabla mantiene el del servidor (por fecha límite)
@@ -1156,6 +1208,16 @@ function renderizarVistaTareas() {
 
       carpetaElegida() {
         return this.carpetas.find((c) => c.id === this.filtroCarpeta) || null;
+      },
+
+      grupoElegido() {
+        return typeof this.filtroGrupo === 'number' ? this.grupoPorId(this.filtroGrupo) : null;
+      },
+
+      // Cuántas tareas de otros no se están viendo
+      tareasOcultas() {
+        return this.tareas.filter((t) => this.ocultaPorPreferencia(t) && this.enGrupo(t, this.filtroGrupo)
+          && (this.filtroCarpeta === 'todas' || t.carpeta_id === this.filtroCarpeta)).length;
       }
     },
 
@@ -1165,12 +1227,30 @@ function renderizarVistaTareas() {
         // Una tarea nueva va a la carpeta que se está viendo
         this.nuevaTarea.carpeta_id = typeof filtro === 'number' ? filtro : null;
         this.alCambiarCarpeta(this.nuevaTarea);
+      },
+
+      filtroGrupo(filtro) {
+        guardarFiltroGrupo(filtro);
+        // La carpeta elegida no es de este grupo: se vuelve a «Todas»
+        if (typeof this.filtroCarpeta === 'number' && !this.carpetasVisibles.some((c) => c.id === this.filtroCarpeta)) {
+          this.filtroCarpeta = 'todas';
+        }
+        // Una tarea nueva es del grupo que se está viendo (si su carpeta no dice otra cosa)
+        if (!this.esCarpetaDeGrupo(this.nuevaTarea.carpeta_id)) {
+          this.nuevaTarea.grupo_id = typeof filtro === 'number' ? filtro : null;
+        }
       }
     },
 
     async mounted() {
       const [grupos] = await Promise.all([cargarGrupos(), this.recargarTareas(), this.recargarCarpetas()]);
       this.grupos = grupos;
+      // El grupo que se estaba viendo ya no está (se ha salido de él o se ha borrado)
+      if (typeof this.filtroGrupo === 'number' && !this.gruposFiltro.some((g) => g.id === this.filtroGrupo)) {
+        this.filtroGrupo = 'todos';
+      } else if (typeof this.filtroGrupo === 'number' && !this.esCarpetaDeGrupo(this.nuevaTarea.carpeta_id)) {
+        this.nuevaTarea.grupo_id = this.filtroGrupo;
+      }
     },
 
     methods: {
@@ -1178,15 +1258,106 @@ function renderizarVistaTareas() {
       esPersonaDefecto,
       nombreGrupo,
 
+      // A quién se le puede dar permiso para ver una tarea del grupo (uno mismo y el administrador ya la ven)
+      miembrosParaVer(grupoId) {
+        const grupo = this.grupos.find((g) => g.id === grupoId);
+        return grupo ? (grupo.miembros || []).filter((m) => !m.yo && !m.admin) : [];
+      },
+
+      grupoPorId(grupoId) {
+        return this.grupos.find((g) => g.id === grupoId) || null;
+      },
+
+      administroGrupo(grupoId) {
+        const grupo = this.grupoPorId(grupoId);
+        return Boolean(grupo && grupo.administro);
+      },
+
+      // ¿Ve solo sus tareas en esta carpeta? Lo que haya elegido en ella o, si no, lo elegido para el grupo
+      soloMiasEn(carpeta) {
+        if (!carpeta.ver_todas) {
+          return false;
+        }
+        if (carpeta.ver !== 'grupo') {
+          return carpeta.ver === 'mias';
+        }
+        const grupo = this.grupoPorId(carpeta.grupo_id);
+        return Boolean(grupo && grupo.administro && grupo.solo_mias);
+      },
+
+      // Lo que sale en el selector «Ver» de la carpeta (sin ser administrador del grupo no hay «Como en el grupo»)
+      valorVerCarpeta(carpeta) {
+        if (carpeta.ver === 'grupo' && !this.administroGrupo(carpeta.grupo_id)) {
+          return 'todas';
+        }
+        return carpeta.ver || 'grupo';
+      },
+
+      // De otro, y quien la ve (porque puede ver todas) ha elegido ver «Solo las mías» ahí: igual que el servidor
+      ocultaPorPreferencia(tarea) {
+        if (tarea.mia || !tarea.grupo_id) {
+          return false;
+        }
+        const carpeta = this.carpetaPorId(tarea.carpeta_id);
+        if (carpeta && carpeta.ver_todas) {
+          return this.soloMiasEn(carpeta);
+        }
+        const grupo = this.grupoPorId(tarea.grupo_id);
+        return Boolean(grupo && grupo.administro && grupo.solo_mias);
+      },
+
+      async cambiarSoloMias(evento) {
+        const carpeta = this.carpetaElegida;
+        try {
+          const nueva = await peticionCarpeta(`/api/carpetas/${carpeta.id}`, {
+            method: 'PUT', body: JSON.stringify({ ver: evento.target.value })
+          });
+          this.carpetas = this.carpetas.map((c) => (c.id === nueva.id ? nueva : c));
+          this.errorCarga = '';
+        } catch (error) {
+          this.errorCarga = error.message;
+          evento.target.value = this.valorVerCarpeta(carpeta);
+        }
+      },
+
+      async cambiarVerGrupo(evento) {
+        const grupo = this.grupoElegido;
+        try {
+          const nuevo = await peticionCarpeta(`/api/grupos/${grupo.id}/ver`, {
+            method: 'PUT', body: JSON.stringify({ solo_mias: evento.target.value === 'mias' })
+          });
+          this.grupos = this.grupos.map((g) => (g.id === nuevo.id ? { ...g, solo_mias: nuevo.solo_mias } : g));
+          this.errorCarga = '';
+        } catch (error) {
+          this.errorCarga = error.message;
+          evento.target.value = grupo.solo_mias ? 'mias' : 'todas';
+        }
+      },
+
       enFiltro(tarea, filtro) {
+        if (this.ocultaPorPreferencia(tarea)) {
+          return false;
+        }
         if (filtro === 'todas') {
           return true;
         }
         return filtro === 'sin' ? !tarea.carpeta_id : tarea.carpeta_id === filtro;
       },
 
+      enGrupo(tarea, filtro) {
+        if (filtro === 'todos') {
+          return true;
+        }
+        return filtro === 'personal' ? !tarea.grupo_id : tarea.grupo_id === filtro;
+      },
+
+      // Cuántas hay en cada carpeta, dentro del grupo elegido
       contarEn(filtro) {
-        return this.tareas.filter((tarea) => this.enFiltro(tarea, filtro)).length;
+        return this.tareas.filter((tarea) => this.enGrupo(tarea, this.filtroGrupo) && this.enFiltro(tarea, filtro)).length;
+      },
+
+      contarGrupo(filtro) {
+        return this.tareas.filter((tarea) => this.enGrupo(tarea, filtro) && this.enFiltro(tarea, 'todas')).length;
       },
 
       carpetaPorId(carpetaId) {
@@ -1221,9 +1392,9 @@ function renderizarVistaTareas() {
       async cambiarParaQuien(evento) {
         const carpeta = this.carpetaElegida;
         const grupoId = evento.target.value ? Number(evento.target.value) : null;
-        const tareasDentro = this.contarEn(carpeta.id);
+        const tareasDentro = this.tareas.filter((t) => t.carpeta_id === carpeta.id).length;  // también las que no se ven
         const aviso = grupoId
-          ? `¿Compartir la carpeta «${carpeta.nombre}» con ${nombreGrupo(grupoId)}? Sus ${tareasDentro} tareas pasarán a verlas y cambiarlas todos los miembros del grupo.`
+          ? `¿Compartir la carpeta «${carpeta.nombre}» con ${nombreGrupo(grupoId)}? Sus ${tareasDentro} tareas pasarán a ser del grupo: cada una la verán su persona encargada, tú y el administrador del grupo.`
           : `¿Hacer «${carpeta.nombre}» solo tuya? Tus tareas de la carpeta dejarán de compartirse; las que añadieron otros miembros seguirán en el grupo, fuera de la carpeta.`;
         if (!window.confirm(aviso)) {
           evento.target.value = carpeta.grupo_id ? String(carpeta.grupo_id) : '';
@@ -1377,7 +1548,7 @@ function renderizarVistaTareas() {
         this.errorCarga = '';
 
         try {
-          this.tareas = await cargarTareas();
+          this.tareas = await cargarTareas(true);
         } catch (error) {
           this.errorCarga = 'No se pudieron cargar las tareas.';
         } finally {
@@ -1386,7 +1557,10 @@ function renderizarVistaTareas() {
       },
 
       abrirModal(tarea, index) {
-        this.tareaEditando = { ...tarea };
+        this.tareaEditando = {
+          ...tarea,
+          visible_para: Array.isArray(tarea.visible_para) ? [...tarea.visible_para] : tarea.visible_para
+        };
         this.indiceEditando = index;
         this.mostrarModal = true;
       },
@@ -1404,7 +1578,7 @@ function renderizarVistaTareas() {
             const indice = this.tareas.findIndex((tarea) => tarea.id === tareaGuardada.id);
 
             if (indice !== -1) {
-              this.tareas.splice(indice, 1, tareaGuardada);
+              this.tareas.splice(indice, 1, ...(tareaGuardada.oculta ? [] : [tareaGuardada]));
               this.avisarEncargado(tareaGuardada);
             }
           } catch (error) {
@@ -1484,13 +1658,15 @@ function renderizarVistaTareas() {
             fecha: new Date().toLocaleDateString(),
             persona: this.nuevaTarea.persona || PERSONA_DEFECTO,
             grupo_id: this.nuevaTarea.grupo_id,
-            carpeta_id: this.nuevaTarea.carpeta_id
+            carpeta_id: this.nuevaTarea.carpeta_id,
+            visible_para: this.nuevaTarea.visible_para
           });
 
           this.tareas.push(tareaCreada);
           this.avisarEncargado(tareaCreada);
           this.nuevaTarea = {
-            nombre: '', importancia: '', fecha_limite: '', hora_limite: '', persona: '', grupo_id: null,
+            nombre: '', importancia: '', fecha_limite: '', hora_limite: '', persona: '', visible_para: [],
+            grupo_id: typeof this.filtroGrupo === 'number' ? this.filtroGrupo : null,
             carpeta_id: this.carpetaElegida ? this.carpetaElegida.id : null
           };
           this.alCambiarCarpeta(this.nuevaTarea);

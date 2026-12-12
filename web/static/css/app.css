@@ -3182,6 +3182,19 @@ tbody tr:last-child td {
     border-style: dashed;
 }
 
+/* Fila de grupos encima de la de carpetas */
+.grupos-filtro {
+    flex-basis: 100%;
+}
+
+.filtro-etiqueta {
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
 .carpeta-nueva {
     display: inline-flex;
     align-items: center;
@@ -3221,9 +3234,24 @@ tbody tr:last-child td {
 .carpeta-para .input,
 .carpeta-nueva select.input {
     width: auto;
-    max-width: 13rem;
+    max-width: 15rem;
     padding-top: 0.35rem;
     padding-bottom: 0.35rem;
+    font-size: 0.85rem;
+}
+
+.quien-ve small {
+    flex-basis: 100%;
+    color: var(--text-muted);
+}
+
+.modal .quien-ve {
+    margin-top: 0.9rem;
+}
+
+.carpetas-ocultas {
+    margin: 0;
+    color: var(--text-muted);
     font-size: 0.85rem;
 }
 

@@ -27,19 +27,37 @@
         </div>
     </header>
 
-    <nav class="carpetas" aria-label="Carpetas">
-        <div class="carpetas-lista">
-            <button type="button" class="carpeta-chip" :class="{ activa: filtroCarpeta === 'todas' }" @click="filtroCarpeta = 'todas'">
-                Todas <span class="carpeta-cuenta" v-text="tareas.length"></span>
+    <nav class="carpetas" aria-label="Grupos y carpetas">
+        <div v-if="gruposFiltro.length" class="carpetas-lista grupos-filtro" role="group" aria-label="Filtrar por grupo">
+            <span class="filtro-etiqueta">Grupo</span>
+            <button type="button" class="carpeta-chip" :class="{ activa: filtroGrupo === 'todos' }" @click="filtroGrupo = 'todos'">
+                Todos <span class="carpeta-cuenta" v-text="contarGrupo('todos')"></span>
             </button>
-            <button type="button" class="carpeta-chip" v-for="carpeta in carpetas" :key="carpeta.id"
+            <button type="button" class="carpeta-chip" :class="{ activa: filtroGrupo === 'personal' }" @click="filtroGrupo = 'personal'"
+                    title="Tareas que no son de ningún grupo">
+                🙋 Personales <span class="carpeta-cuenta" v-text="contarGrupo('personal')"></span>
+            </button>
+            <button type="button" class="carpeta-chip" v-for="grupo in gruposFiltro" :key="grupo.id"
+                    :class="{ activa: filtroGrupo === grupo.id }" @click="filtroGrupo = grupo.id">
+                👨‍👩‍👧 <span class="carpeta-nombre" v-text="grupo.nombre"></span>
+                <span v-if="grupo.solo_mias" class="carpeta-de-grupo" title="Solo ves tus tareas de este grupo (salvo en las carpetas en las que elijas otra cosa)">👤</span>
+                <span class="carpeta-cuenta" v-text="contarGrupo(grupo.id)"></span>
+            </button>
+        </div>
+        <div class="carpetas-lista">
+            <span v-if="gruposFiltro.length" class="filtro-etiqueta">Carpeta</span>
+            <button type="button" class="carpeta-chip" :class="{ activa: filtroCarpeta === 'todas' }" @click="filtroCarpeta = 'todas'">
+                Todas <span class="carpeta-cuenta" v-text="contarEn('todas')"></span>
+            </button>
+            <button type="button" class="carpeta-chip" v-for="carpeta in carpetasVisibles" :key="carpeta.id"
                     :class="{ activa: filtroCarpeta === carpeta.id }" @click="filtroCarpeta = carpeta.id"
                     :title="carpeta.grupo_id ? 'Carpeta compartida con ' + nombreGrupo(carpeta.grupo_id) : 'Carpeta solo tuya'">
                 📁 <span class="carpeta-nombre" v-text="carpeta.nombre"></span>
                 <span v-if="carpeta.grupo_id" class="carpeta-de-grupo" :title="'Compartida con ' + nombreGrupo(carpeta.grupo_id)">👨‍👩‍👧</span>
+                <span v-if="soloMiasEn(carpeta)" class="carpeta-de-grupo" title="Solo ves tus tareas">👤</span>
                 <span class="carpeta-cuenta" v-text="contarEn(carpeta.id)"></span>
             </button>
-            <button type="button" class="carpeta-chip" v-if="carpetas.length" :class="{ activa: filtroCarpeta === 'sin' }" @click="filtroCarpeta = 'sin'">
+            <button type="button" class="carpeta-chip" v-if="carpetasVisibles.length" :class="{ activa: filtroCarpeta === 'sin' }" @click="filtroCarpeta = 'sin'">
                 Sin carpeta <span class="carpeta-cuenta" v-text="contarEn('sin')"></span>
             </button>
             <form v-if="creandoCarpeta" class="carpeta-nueva" @submit.prevent="crearCarpeta">
@@ -54,6 +72,15 @@
             </form>
             <button v-else type="button" class="carpeta-chip carpeta-anadir" @click="creandoCarpeta = true">+ Carpeta</button>
         </div>
+        <div v-if="!carpetaElegida && grupoElegido && grupoElegido.administro" class="carpeta-acciones">
+            <label class="carpeta-para" title="Lo que ves tú en este grupo, en el inicio, en el calendario y en el bot. Cada carpeta puede decir otra cosa.">
+                <span>Ver en {{ grupoElegido.nombre }}</span>
+                <select class="input" :value="grupoElegido.solo_mias ? 'mias' : 'todas'" @change="cambiarVerGrupo($event)">
+                    <option value="todas">Todas las tareas</option>
+                    <option value="mias">👤 Solo las mías</option>
+                </select>
+            </label>
+        </div>
         <div v-if="carpetaElegida" class="carpeta-acciones">
             <label v-if="gruposParaTareas().length || carpetaElegida.grupo_id" class="carpeta-para">
                 <span>Para</span>
@@ -64,9 +91,20 @@
                     <option v-for="grupo in gruposParaCarpeta(carpetaElegida)" :key="grupo.id" :value="String(grupo.id)" v-text="'👨‍👩‍👧 ' + grupo.nombre"></option>
                 </select>
             </label>
+            <label v-if="carpetaElegida.ver_todas" class="carpeta-para" title="Lo que ves tú aquí, en el inicio, en el calendario y en el bot">
+                <span>Ver</span>
+                <select class="input" :value="valorVerCarpeta(carpetaElegida)" @change="cambiarSoloMias($event)">
+                    <option v-if="administroGrupo(carpetaElegida.grupo_id)" value="grupo"
+                            v-text="'Como el grupo (' + (grupoPorId(carpetaElegida.grupo_id).solo_mias ? 'las mías' : 'todas') + ')'"></option>
+                    <option value="todas">Todas las tareas</option>
+                    <option value="mias">👤 Solo las mías</option>
+                </select>
+            </label>
             <button type="button" class="enlace-accion" @click="renombrarCarpeta">Renombrar</button>
             <button type="button" class="enlace-boton" @click="borrarCarpeta">Borrar carpeta</button>
         </div>
+        <p v-if="tareasOcultas" class="carpetas-ocultas"
+           v-text="tareasOcultas === 1 ? '1 tarea de otra persona no se muestra' : tareasOcultas + ' tareas de otras personas no se muestran'"></p>
     </nav>
 
     <section class="stats stats-compact" aria-label="Resumen de tareas">
@@ -134,6 +172,16 @@
                 <option v-for="carpeta in carpetas" :key="carpeta.id" :value="carpeta.id" v-text="textoCarpeta(carpeta)"></option>
             </select>
         </label>
+        <fieldset class="grupo-comparte quien-ve field-wide" v-if="nuevaTarea.grupo_id">
+            <legend>Quién más la ve</legend>
+            <label><input type="checkbox" :checked="nuevaTarea.visible_para === 'todos'"
+                          @change="nuevaTarea.visible_para = $event.target.checked ? 'todos' : []"> 👨‍👩‍👧 Todo el grupo</label>
+            <template v-if="nuevaTarea.visible_para !== 'todos'">
+                <label v-for="miembro in miembrosParaVer(nuevaTarea.grupo_id)" :key="miembro.id">
+                    <input type="checkbox" :value="miembro.id" v-model="nuevaTarea.visible_para"> {{ miembro.nombre }}</label>
+            </template>
+            <small>Siempre la ven quien la crea, la persona encargada, el administrador del grupo y quien creó la carpeta.</small>
+        </fieldset>
         <div class="form-actions">
             <button type="submit" class="btn btn-primary">Añadir tarea</button>
         </div>
@@ -163,7 +211,7 @@
                         <span v-if="tarea.fecha_limite" class="task-date"
                               v-text="'📅 ' + formatearFecha(tarea.fecha_limite) + (tarea.hora_limite ? ' · ' + tarea.hora_limite : '')"></span>
                         <span v-if="!esPersonaDefecto(tarea.persona)" class="task-meta" v-text="'👤 ' + tarea.persona"></span>
-                        <span v-if="tarea.grupo_id" class="etiqueta-grupo" title="Compartida con el grupo" v-text="'👨‍👩‍👧 ' + nombreGrupo(tarea.grupo_id)"></span>
+                        <span v-if="tarea.grupo_id && typeof filtroGrupo !== 'number'" class="etiqueta-grupo" title="Compartida con el grupo" v-text="'👨‍👩‍👧 ' + nombreGrupo(tarea.grupo_id)"></span>
                         <span v-if="tarea.carpeta_id && nombreCarpeta(tarea.carpeta_id) && typeof filtroCarpeta !== 'number'" class="etiqueta-carpeta" v-text="'📁 ' + nombreCarpeta(tarea.carpeta_id)"></span>
                     </div>
                 </div>
@@ -209,7 +257,7 @@
                 <tr v-for="(tarea, i) in tareasOrdenadas" :key="tarea.id || tarea.nombre || i">
                     <td class="cell-title">
                         <span v-text="tarea.nombre"></span>
-                        <span v-if="tarea.grupo_id" class="etiqueta-grupo" title="Compartida con el grupo" v-text="'👨‍👩‍👧 ' + nombreGrupo(tarea.grupo_id)"></span>
+                        <span v-if="tarea.grupo_id && typeof filtroGrupo !== 'number'" class="etiqueta-grupo" title="Compartida con el grupo" v-text="'👨‍👩‍👧 ' + nombreGrupo(tarea.grupo_id)"></span>
                         <span v-if="tarea.carpeta_id && nombreCarpeta(tarea.carpeta_id) && typeof filtroCarpeta !== 'number'" class="etiqueta-carpeta" v-text="'📁 ' + nombreCarpeta(tarea.carpeta_id)"></span>
                     </td>
                     <td><span class="pill" :class="'imp-' + (tarea.importancia || '').toLowerCase()" v-text="tarea.importancia"></span></td>
@@ -232,7 +280,7 @@
                     <td colspan="7" class="empty-state">No hay tareas todavía. Pulsa «+ Nueva tarea» o pídeselo al bot.</td>
                 </tr>
                 <tr v-else-if="!tareasVisibles.length">
-                    <td colspan="7" class="empty-state">No hay tareas en esta carpeta.</td>
+                    <td colspan="7" class="empty-state" v-text="tareasOcultas ? 'No tienes tareas asignadas aquí.' : 'No hay tareas en esta carpeta.'"></td>
                 </tr>
             </tbody>
         </table>
@@ -294,6 +342,16 @@
                     <option v-for="carpeta in carpetas" :key="carpeta.id" :value="carpeta.id" v-text="textoCarpeta(carpeta)"></option>
                 </select>
             </label>
+            <fieldset class="grupo-comparte quien-ve" v-if="tareaEditando.grupo_id">
+                <legend>Quién más la ve</legend>
+                <label><input type="checkbox" :checked="tareaEditando.visible_para === 'todos'"
+                              @change="tareaEditando.visible_para = $event.target.checked ? 'todos' : []"> 👨‍👩‍👧 Todo el grupo</label>
+                <template v-if="tareaEditando.visible_para !== 'todos'">
+                    <label v-for="miembro in miembrosParaVer(tareaEditando.grupo_id)" :key="miembro.id">
+                        <input type="checkbox" :value="miembro.id" v-model="tareaEditando.visible_para"> {{ miembro.nombre }}</label>
+                </template>
+                <small>Siempre la ven quien la crea, la persona encargada, el administrador del grupo y quien creó la carpeta.</small>
+            </fieldset>
             <div class="modal-actions">
                 <button type="button" class="btn btn-ghost" @click="cerrarModal">Cancelar</button>
                 <button type="button" class="btn btn-primary" @click="guardarEdicion">Guardar cambios</button>
