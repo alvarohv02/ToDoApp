@@ -143,8 +143,11 @@ def grupos_para_tareas():
     return db.grupos_de(usuario, tipo='tareas') if usuario else []
 
 
-def grupo_por_nombre(nombre):
-    return _por_nombre(re.sub(r'(?i)^(?:el\s+)?grupo\s+', '', nombre or ''), grupos_para_tareas())
+def grupo_por_nombre(nombre, solo_tareas=True):
+    """El grupo con ese nombre; con solo_tareas=False, también los que no comparten tareas (p. ej. solo eventos)."""
+    usuario = db.id_dueno()
+    grupos = grupos_para_tareas() if solo_tareas else (db.grupos_de(usuario) if usuario else [])
+    return _por_nombre(re.sub(r'(?i)^(?:el\s+)?grupo\s+', '', nombre or ''), grupos)
 
 
 def _lista_nombres(opciones, icono):

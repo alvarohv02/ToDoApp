@@ -9,6 +9,7 @@ import logging
 import re
 import os
 
+import ayuda
 import correo
 import db
 import eventos
@@ -22,76 +23,6 @@ from fechas import (DIAS_SEMANA_BONITOS, extraer_fecha, extraer_momento, formate
 log = logging.getLogger(__name__)
 
 EMOJI_IMPORTANCIA = {'Alta': '🔴', 'Media': '🟡', 'Baja': '🟢'}
-
-AYUDA = """Puedes escribirme cosas como:
-- *Apunta* entregar la práctica el viernes a las 14:00, importancia alta, carpeta Universidad
-- *Tengo que* comprar pan mañana, compartida con Familia
-- *Formato*: cómo escribir una tarea con todos sus datos (carpeta, persona, grupo…) o *varias a la vez* en una lista
-- *¿Qué tengo* hoy / esta semana / el viernes? (eventos, tareas y recordatorios)
-- *Mis clases* / *cumpleaños este mes* / *eventos*
-- *Añade al calendario* la cena el sábado a las 21
-- *Resérvame* el viernes de 9 a 11 para la reunión con Juan
-- *Tengo clase* de Cálculo los lunes y miércoles de 9 a 11 hasta el 18/12
-- *Añade al calendario* el gimnasio todos los días a las 7 / pagar el alquiler el día 1 de cada mes
-- *El cumple de* Marta es el 23 de octubre
-- *Borra el evento* de la cena
-- *Cambia* la cena al sábado a las 22 / la clase de mates *de 10 a 12* / *el nombre* de la cena a cena familiar
-
-🎙️ También puedes mandarme *notas de voz*, incluso con varias cosas a la vez:
-«apunta comprar pan y recuérdame a las cinco llamar a Marta»
-- *Tareas* sin fecha / importantes / en curso / atrasadas / de Marta
-  (se pueden combinar: *tareas importantes sin fecha*)
-- *He terminado* lo del dentista
-- *Empiezo con* el informe
-- *Mueve* la compra al lunes / *quita la fecha* de la compra
-- *Cambia la importancia* del informe a alta
-- *Asigna* el informe a Marta / *¿Qué tiene* Marta?
-- *Mueve* el informe *a la carpeta* Trabajo / *saca* el informe *de la carpeta*
-- *Comparte* la compra *con* Familia / *deja de compartir* la compra
-- *Tareas de la carpeta* Universidad / *tareas del grupo* Familia
-- *Mis carpetas* / *mis grupos*
-- *Borra* la tarea del gimnasio
-- *Recuérdame* mañana a las 10 que tengo reunión
-- *Avísame* en 20 minutos de sacar la ropa
-- *Mis recordatorios* / *cancela el recordatorio* de la reunión
-- *Deshaz* (o «me he equivocado»): vuelve atrás lo último que hice
-- *Correos*: los no leídos de todas tus cuentas; luego *lee 2*, *archiva 1*, *borra 3* o *marca todos como leídos*"""
-
-AYUDA_TAREAS = """📝 *Cómo apuntar una tarea con todos sus datos*
-
-*Opción 1: en una frase.* Empieza por *apunta*, *añade* o *tengo que* y añade los datos que quieras, separados por comas:
-_Apunta entregar la práctica el viernes a las 14:00, importancia alta, carpeta Universidad, encargado Marta, grupo Clase_
-
-*Opción 2: una ficha*, un dato por línea (copia esta y cámbiala). Solo *Tarea* es obligatoria:
-```
-Tarea: Entregar la práctica
-Fecha: viernes
-Hora: 14:00
-Importancia: alta
-Carpeta: Universidad
-Persona: Marta
-Grupo: Clase
-```
-
-*Varias tareas a la vez:* una por línea debajo de *Apunta:*. Lo que pongas en esa primera línea vale para todas (salvo que una diga otra cosa):
-```
-Apunta para el viernes, carpeta Universidad:
-- Repasar el tema 3
-- Entregar la práctica a las 14:00
-- Imprimir apuntes, importancia baja
-```
-(También vale una lista con guiones o números sin cabecera, o varias fichas separadas por una línea en blanco.)
-
-*Cómo escribir cada dato*
-- *Fecha*: hoy, mañana, el viernes, 28/11, 3 de diciembre, en 2 semanas…
-- *Hora*: a las 14:00, a las 9 y media, esta tarde (en la ficha basta con 14:00)
-- *Importancia*: alta, media o baja (también «urgente» o «sin prisa»). Si no dices nada: media
-- *Carpeta*: «carpeta Universidad», «en la carpeta Casa» o «#casa»
-- *Persona*: «encargado Marta», «asignada a Pedro», «para Lucía». Si no: tú
-- *Grupo*: «grupo Familia» o «compartida con Familia». Si no: solo para ti
-  (si la carpeta es de un grupo, la tarea se comparte con ese grupo)
-{mis_datos}
-*Después* puedes cambiarla: _mueve la práctica a la carpeta Trabajo_, _comparte la práctica con Familia_, _asigna la práctica a Marta_, _cambia la importancia de la práctica a baja_, _mueve la práctica al lunes a las 10_"""
 
 VERBOS = {
     'completar': 'Marcada como hecha ✅',
@@ -241,18 +172,33 @@ def _linea_recordatorio(recordatorio, hoy, con_fecha=True, con_canal=False):
     return f'- {momento} · {recordatorio["texto"]}{canal}'
 
 
-def _agenda(telefono, titulo, desde, hasta, hoy, con_atrasadas=False):
-    """Eventos, tareas que vencen y recordatorios entre dos fechas, por categorías. None si no hay nada."""
+def _agenda(telefono, titulo, desde, hasta, hoy, con_atrasadas=False, grupo=None, carpeta=None):
+    """Eventos, tareas que vencen y recordatorios entre dos fechas, por categorías. None si no hay nada.
+
+    grupo / carpeta: solo lo de ese grupo (sus eventos y tareas) o de esa carpeta (sus tareas).
+    """
     un_dia = desde == hasta
+
+    def elegidas(tareas):
+        if grupo:
+            tareas = [t for t in tareas if t.get('grupo_id') == grupo['id']]
+        if carpeta:
+            tareas = [t for t in tareas if t.get('carpeta_id') == carpeta['id']]
+        return tareas
+
+    lista_eventos = [] if carpeta else eventos.en_rango(desde, hasta)
+    if grupo:
+        lista_eventos = [e for e in lista_eventos if e.get('grupo_id') == grupo['id']]
     secciones = [
-        ('📅 Eventos', _lineas_eventos(eventos.en_rango(desde, hasta), hoy, not un_dia)),
-        ('✅ Tareas que vencen', [_linea(t, hoy) for t in herramientas.listar_tareas(
-            fecha_limite_desde=desde.isoformat(), fecha_limite_hasta=hasta.isoformat())]),
-        ('⏰ Recordatorios', [_linea_recordatorio(r, hoy, not un_dia, len(_destinos(telefono)) > 1)
-                             for r in db.recordatorios_en_rango(_destinos(telefono), desde, hasta)]),
+        ('📅 Eventos', _lineas_eventos(lista_eventos, hoy, not un_dia)),
+        ('✅ Tareas que vencen', [_linea(t, hoy) for t in elegidas(herramientas.listar_tareas(
+            fecha_limite_desde=desde.isoformat(), fecha_limite_hasta=hasta.isoformat()))]),
     ]
+    if not (grupo or carpeta):  # los recordatorios son solo tuyos
+        secciones.append(('⏰ Recordatorios', [_linea_recordatorio(r, hoy, not un_dia, len(_destinos(telefono)) > 1)
+                                              for r in db.recordatorios_en_rango(_destinos(telefono), desde, hasta)]))
     if con_atrasadas:
-        secciones.append(('⚠️ Tareas atrasadas', [_linea(t, hoy) for t in _atrasadas(hoy)]))
+        secciones.append(('⚠️ Tareas atrasadas', [_linea(t, hoy) for t in elegidas(_atrasadas(hoy))]))
 
     bloques = [f'*{nombre}* ({len(lineas)})\n' + '\n'.join(lineas) for nombre, lineas in secciones if lineas]
     if not bloques:
@@ -387,6 +333,19 @@ def _listar_eventos(periodo, categoria, hoy):
     return f'*{nombre.capitalize()} · {titulo.lower()}* ({len(lineas)})\n' + '\n'.join(lineas)
 
 
+def _separar_nombre_y_filtros(valor, campo, buscar):
+    """'Familia sin fecha' -> {'grupo': 'Familia', 'sin_fecha': True} si existe el grupo «Familia»; si no, {}."""
+    palabras = valor.split()
+    for corte in range(len(palabras) - 1, 0, -1):
+        nombre, resto = ' '.join(palabras[:corte]), ' '.join(palabras[corte:])
+        if buscar(nombre) is None:
+            continue
+        accion = reglas.interpretar(f'tareas {resto}')
+        if accion and accion.get('intencion') == 'listar_tareas' and campo not in accion['filtros']:
+            return {**accion['filtros'], campo: nombre}
+    return {}
+
+
 def _listar_tareas_filtradas(filtros, hoy):
     """'tareas importantes sin fecha', 'tareas en curso de Marta', 'tareas de la carpeta Uni'...
     Sin filtros: separadas por con/sin fecha."""
@@ -398,6 +357,12 @@ def _listar_tareas_filtradas(filtros, hoy):
             filtros['carpeta'] = filtros.pop('persona')
         elif herramientas.grupo_por_nombre(persona):
             filtros['grupo'] = filtros.pop('persona')
+
+    # "tareas del grupo Familia sin fecha": el nombre se ha llevado los filtros de detrás; se separan
+    for campo, buscar in (('grupo', herramientas.grupo_por_nombre), ('carpeta', herramientas.carpeta_por_nombre)):
+        encontrado = buscar(filtros[campo]) if filtros.get(campo) else None
+        if filtros.get(campo) and (encontrado is None or normalizar(encontrado['nombre']) != normalizar(filtros[campo])):
+            filtros.update(_separar_nombre_y_filtros(filtros[campo], campo, buscar))
 
     status = filtros.get('status')
     tareas = herramientas.listar_tareas(status=status, incluir_terminadas=status == 'Terminado',
@@ -415,6 +380,9 @@ def _listar_tareas_filtradas(filtros, hoy):
             return herramientas_error(lambda: herramientas.resolver_grupo(filtros['grupo']))
         tareas = [t for t in tareas if t.get('grupo_id') == grupo['id']]
         descripcion.append(f'del grupo 👨‍👩‍👧 {grupo["nombre"]}')
+    if filtros.get('personales'):
+        tareas = [t for t in tareas if not t.get('grupo_id')]
+        descripcion.append('personales')
     if filtros.get('periodo'):
         desde, hasta = rango_periodo(filtros['periodo'], hoy)
         if desde:
@@ -486,7 +454,8 @@ def _listar_grupos():
     return f'*Tus grupos* ({len(grupos)})\n' + '\n'.join(lineas)
 
 
-def _ayuda_tareas():
+def _mis_datos_ayuda():
+    """Las carpetas y grupos del usuario, para la ayuda de crear tareas."""
     carpetas, grupos = _nombres()
     con_tareas = {g['id'] for g in herramientas.grupos_para_tareas()}
     lineas = []
@@ -494,8 +463,24 @@ def _ayuda_tareas():
         lineas.append('📁 Tus carpetas: ' + ', '.join(carpetas.values()))
     if con_tareas:
         lineas.append('👨‍👩‍👧 Tus grupos: ' + ', '.join(n for i, n in grupos.items() if i in con_tareas))
-    mis_datos = ('\n' + '\n'.join(lineas) + '\n') if lineas else ''
-    return AYUDA_TAREAS.format(mis_datos=mis_datos)
+    return ('\n' + '\n'.join(lineas) + '\n') if lineas else ''
+
+
+def _ayuda(telefono, tema=None, dentro=None):
+    """Menú de ayuda, un tema (con sus subtemas) o un subtema.
+
+    Después, un número elige: un tema del menú o, si se acaban de enseñar subtemas, uno de ellos (dentro).
+    """
+    id_ = ayuda.buscar(tema, dentro) if tema else 'menu'
+    if id_ is None:
+        respuesta, dentro = ayuda.menu(f'No tengo ayuda sobre «{tema}», pero estos son los temas:'), None
+    elif id_ == 'menu':
+        respuesta, dentro = ayuda.menu(), None
+    else:
+        respuesta = ayuda.mostrar(id_, _mis_datos_ayuda() if id_ in ayuda.CON_MIS_DATOS else '')
+        dentro = id_ if ayuda.es_tema_con_subtemas(id_) else ayuda.padre(id_)
+    db.guardar_pendiente(telefono, {'tipo': 'ayuda', 'dentro': dentro})
+    return respuesta
 
 
 def _aviso_sin_fecha():
@@ -507,8 +492,10 @@ def _aviso_sin_fecha():
     return f'\n\n📝 Además tienes {cuantas} sin fecha: escribe *tareas sin fecha* para verlas.'
 
 
-def _listar(telefono, periodo, filtro, persona, solo_tareas, hoy):
+def _listar(telefono, periodo, filtro, persona, solo_tareas, hoy, grupo='', carpeta=''):
     filtro = filtro.replace('  ', ' ')
+    if grupo or carpeta:
+        return _listar_de(telefono, periodo, solo_tareas, hoy, grupo, carpeta)
     if persona:
         return _bloque(f'Tareas de {persona}', herramientas.listar_tareas(persona=persona), hoy) or \
             f'{persona} no tiene tareas pendientes.'
@@ -535,6 +522,30 @@ def _listar(telefono, periodo, filtro, persona, solo_tareas, hoy):
         bloques.append(_bloque('Atrasadas', _atrasadas(hoy), hoy))
     texto = '\n\n'.join(b for b in bloques if b)
     return texto or f'Nada con fecha límite para {periodo.replace("manana", "mañana")} 🙌'
+
+
+def _listar_de(telefono, periodo, solo_tareas, hoy, nombre_grupo, nombre_carpeta):
+    """'qué tengo hoy en el grupo Familia': la agenda (o las tareas) de ese grupo o esa carpeta."""
+    grupo = carpeta = None
+    if nombre_grupo:
+        # Aquí vale cualquier grupo, también los que solo comparten eventos
+        grupo = herramientas.grupo_por_nombre(nombre_grupo, solo_tareas=False)
+        if grupo is None:
+            return herramientas_error(lambda: herramientas.resolver_grupo(nombre_grupo))
+    if nombre_carpeta:
+        carpeta = herramientas.carpeta_por_nombre(nombre_carpeta)
+        if carpeta is None:
+            return herramientas_error(lambda: herramientas.resolver_carpeta(nombre_carpeta))
+    donde = f'📁 {carpeta["nombre"]}' if carpeta else f'👨‍👩‍👧 {grupo["nombre"]}'
+    desde, hasta = rango_periodo(periodo, hoy)
+    if desde is None or solo_tareas:
+        filtros = {'grupo': nombre_grupo} if grupo else {'carpeta': nombre_carpeta}
+        if desde is not None:
+            filtros['periodo'] = periodo
+        return _listar_tareas_filtradas(filtros, hoy)
+    titulo = f'{_titulo_periodo(periodo, desde, hasta)} · {donde}'
+    agenda = _agenda(telefono, titulo, desde, hasta, hoy, con_atrasadas=desde == hoy, grupo=grupo, carpeta=carpeta)
+    return agenda or f'Nada en {donde} para {periodo.replace("manana", "mañana")} 🙌'
 
 
 def _crear(accion, hoy):
@@ -1136,6 +1147,8 @@ def _por_reglas(telefono, accion, pendiente, hoy, ahora):
             return 'Dime el número de la tarea (o *no* para cancelar).'
         return '👍'
     if intencion == 'seleccion':
+        if pendiente and pendiente.get('tipo') == 'ayuda':
+            return _ayuda(telefono, str(accion['numero']), pendiente.get('dentro'))
         if pendiente is None or pendiente.get('confirmar'):
             return None
         if not 1 <= accion['numero'] <= len(pendiente['ids']):
@@ -1148,9 +1161,12 @@ def _por_reglas(telefono, accion, pendiente, hoy, ahora):
     if intencion == 'gracias':
         return '¡A mandar! 💪'
     if intencion == 'ayuda':
-        return AYUDA
+        return _ayuda(telefono, accion.get('tema'))
     if intencion == 'ayuda_tareas':
-        return _ayuda_tareas()
+        return _ayuda(telefono, accion.get('tema', 'crear'))
+    if intencion == 'poner_fecha_sin_fecha':
+        return (f'¿Para cuándo? Dímelo con el día, por ejemplo: _ponle fecha {accion["objeto"]} el viernes_ '
+                f'o _… mañana a las 10_.')
     if intencion == 'ficha_sin_nombre':
         return 'A la ficha le falta la línea *Tarea:* con lo que hay que hacer. Escribe *formato* para ver un ejemplo.'
     if intencion == 'listar_carpetas':
@@ -1159,7 +1175,7 @@ def _por_reglas(telefono, accion, pendiente, hoy, ahora):
         return _listar_grupos()
     if intencion == 'listar':
         return _listar(telefono, accion['periodo'], accion['filtro'], accion['persona'],
-                       accion.get('solo_tareas', False), hoy)
+                       accion.get('solo_tareas', False), hoy, accion.get('grupo', ''), accion.get('carpeta', ''))
     if intencion == 'evento_sin_fecha':
         titulo = accion['titulo'] or 'eso'
         return (f'¿Para cuándo pongo «{titulo}» en el calendario? Dime el día (y la hora si quieres), por ejemplo:\n'
@@ -1209,6 +1225,8 @@ def _responder_una(telefono, texto, pendiente, hoy, ahora, comunes=None):
     accion = reglas.aplicar_comunes(reglas.interpretar(texto, hoy, ahora), comunes, texto, hoy)
 
     respuesta = None
+    if pendiente and pendiente.get('tipo') == 'ayuda' and (accion or {}).get('intencion') != 'seleccion':
+        pendiente = None  # tras el menú de ayuda solo un número es una respuesta; lo demás va por libre
     if pendiente and pendiente.get('tipo') == 'pedir_hora':
         respuesta = _completar_hora(telefono, pendiente, texto, ahora)
         accion = None if respuesta else accion

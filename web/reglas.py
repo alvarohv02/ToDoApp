@@ -19,6 +19,9 @@ SALUDO = re.compile(r'^(?:hola|buenas|buenos\s+dias|buenas\s+(?:tardes|noches)|h
 GRACIAS = re.compile(r'^(?:gracias|muchas\s+gracias|perfecto|genial|guay)' + _FIN)
 AFIRMACION = re.compile(r'^(?:si|sip|ok|vale|dale|adelante|confirmo|claro|venga|de\s+acuerdo|hazlo|borrala)' + _FIN)
 AYUDA = re.compile(r'^(?:ayuda|help|\?|menu|comandos|que\s+puedes\s+hacer|como\s+funcionas)' + _FIN)
+# "ayuda calendario", "ayuda con los recordatorios", "ayuda 3": un tema concreto de la ayuda
+AYUDA_TEMA = re.compile(r'^(?:ayuda|help|menu)\s+(?:(?:de|con|sobre|para|del|en)\s+)?(?:(?:el|la|los|las|mis)\s+)?'
+                        r'(?P<tema>\w+(?:\s+\w+){0,3}?)' + _FIN)
 SELECCION = re.compile(r'^(?:la\s+|el\s+|opcion\s+)?(?P<num>[1-9]|primera|segunda|tercera|cuarta|quinta)' + _FIN)
 TODOS = re.compile(r'^(?:todos|todas|ambos|ambas|los\s+dos|las\s+dos|todo)' + _FIN)
 # "deshaz", "deshazlo", "me he equivocado", "vuelve atrás", "deshaz lo último"...
@@ -77,6 +80,9 @@ RENOMBRAR = [
                rf'(?P<objeto>.+?)\s+(?:a|por|como|en)\s+(?P<nuevo>.+?)' + _FIN),
     re.compile(rf'^(?:renombra|renombrar)\s+{_OBJETO}(?P<objeto>.+?)\s+(?:a|como|por)\s+(?P<nuevo>.+?)' + _FIN),
 ]
+# "ponle fecha al libro el domingo", "pon fecha a regar plantas: el martes": para tareas que no tenían fecha
+PONER_FECHA = re.compile(r'^(?:ponle|ponerle|pon|poner|anadele|anade|anadir|agregale|agrega|dale|asignale|asigna)\s+'
+                         r'(?:una\s+|la\s+)?fecha(?:\s+limite)?\s+(?P<prep>al|a|del|de|para)\s+')
 # Debe ir antes que BORRAR: "quita la fecha del informe" no es borrar la tarea
 QUITAR_FECHA = re.compile(rf'^(?:quita|quitar|elimina|eliminar|borra|borrar)\s+(?:la\s+)?fecha(?:\s+limite)?\s+'
                           rf'(?:de|del|a|al)\s+{_OBJETO}(?P<objeto>.+)$')
@@ -90,12 +96,15 @@ CAMBIAR_IMPORTANCIA = [
 ]
 ASIGNAR = [
     re.compile(rf'^(?:asigna|asignar|asignale|pasale|pasa|pasar|dale|encarga|encargale)\s+{_OBJETO}(?P<objeto>.+?)\s+a\s+'
-               r'(?P<persona>[a-z]+(?:\s+(?!(?:a|al|de|del|y|e)\b)[a-z]+){0,2})' + _FIN),
+               r'(?P<persona>[a-z]+(?:\s+(?!(?:a|al|de|del|y|e)\b)[a-z]+){0,2}'
+               r'(?:\s*(?:,|\by\b|\be\b)\s*[a-z]+(?:\s+(?!(?:a|al|de|del|y|e)\b)[a-z]+){0,2}){0,4})' + _FIN),  # «a Lucía y Pablo»
     re.compile(rf'^(?P<persona>[a-z]+)\s+se\s+(?:encarga|ocupa)\s+de\s+{_OBJETO}(?P<objeto>.+?)' + _FIN),
 ]
 
 # "¿qué tengo el viernes?" / "tareas para el 3 de noviembre": cualquier fecha que entienda extraer_fecha
 LISTAR_FECHA = re.compile(r'^(?:y\s+)?(?:que\s+(?:tengo|hay)|(?:mis\s+)?tareas)\s+(?:(?:pendientes|para)\s+)?(?P<cuando>.+?)' + _FIN)
+AGENDA_DE = re.compile(r'^(?:y\s+)?(?:que\s+(?:tengo|hay|tenemos)|(?:si\s+)?(?:tengo|tenemos|hay)\s+algo)\b.*?'
+                       r'(?P<cola>\s+(?:(?:en|de|del|para)\s+(?:el\s+|la\s+|mi\s+)?)?(?P<tipo>grupo|carpeta)\s+(?P<valor>.+?))' + _FIN)
 LISTAR_ALGO = re.compile(r'^(?:y\s+)?(?:si\s+)?(?:tengo|tenemos|hay)\s+(?:algo|alguna\s+cosa|planes?|cosas?|mucho|algun\s+evento)'
                          r'(?:\s+(?:para|que\s+hacer))?\s+(?P<cuando>.+?)' + _FIN)
 LISTAR_PERSONA = [
@@ -232,8 +241,9 @@ def _persona(texto):
     if normalizar(texto).strip() in ('yo', 'mi', 'me', 'mio', 'mia', 'nosotros'):
         import db  # se importa aquí: el motor de reglas no necesita la base de datos para nada más
         return db.persona_por_defecto()
-    # "lucía gómez" -> "Lucía Gómez" (capitalize() dejaría "Lucía gómez")
-    return ' '.join(palabra[:1].upper() + palabra[1:].lower() for palabra in texto.split())
+    # "lucía gómez" -> "Lucía Gómez" (capitalize() dejaría "Lucía gómez"); "lucía y pablo" -> "Lucía y Pablo"
+    return ' '.join(palabra.lower() if palabra.lower() in ('y', 'e') else palabra[:1].upper() + palabra[1:].lower()
+                    for palabra in texto.split())
 
 
 def _palabra(original, m, grupo):
@@ -295,6 +305,27 @@ def _interpretar_edicion(original, normal, hoy, ahora):
             accion['hora_limite'] = hora_inicio
         return accion
     return None
+
+
+def _interpretar_poner_fecha(original, normal, hoy, ahora):
+    """'ponle fecha al libro el domingo' -> como 'mueve el libro para el domingo'.
+
+    Se corta en el primer hueco (espacio, coma o dos puntos) tras el que solo queda una fecha y/o hora.
+    """
+    m = PONER_FECHA.match(normal)
+    if not m:
+        return None
+    articulo = 'el ' if m.group('prep') in ('al', 'del') else ''
+    resto = original[m.end():].strip()
+    for hueco in re.finditer(r'\s*[:,]\s*|\s+', resto):
+        objeto, derecha = resto[:hueco.start()].strip(), resto[hueco.end():].strip()
+        hora_inicio, _, sobra = extraer_horario(derecha)
+        fecha, sobra = extraer_fecha(sobra, hoy)
+        if objeto and (fecha or hora_inicio) and not set(re.findall(r'\w+', normalizar(sobra))) - _CONECTORES_MOVER:
+            texto = f'mueve {articulo}{objeto} para {derecha}'
+            return _interpretar_edicion(texto, normalizar(texto), hoy, ahora)
+    # Sin día: el bot pregunta para cuándo («al libro», tal como lo ha escrito)
+    return {'intencion': 'poner_fecha_sin_fecha', 'objeto': original[m.start('prep'):].strip()} if resto else None
 
 
 def _sacar_valor(texto, patron):
@@ -540,8 +571,12 @@ def interpretar(texto, hoy=None, ahora=None):
         return {'intencion': 'afirmacion'}
     if AYUDA.match(normal):
         return {'intencion': 'ayuda'}
+    m = AYUDA_TEMA.match(normal)
+    if m:
+        return {'intencion': 'ayuda', 'tema': m.group('tema')}
     if AYUDA_TAREAS.match(normal):
-        return {'intencion': 'ayuda_tareas'}
+        # «formato», «plantilla», «ficha»: la ficha; «cómo creo una tarea», «ejemplos»: crear en una frase
+        return {'intencion': 'ayuda_tareas', 'tema': 'ficha' if re.search(r'formato|plantilla|ficha', normal) else 'crear'}
     if LISTAR_CARPETAS.match(normal):
         return {'intencion': 'listar_carpetas'}
     if LISTAR_GRUPOS.match(normal):
@@ -602,6 +637,14 @@ def interpretar(texto, hoy=None, ahora=None):
     filtro_tareas = _interpretar_filtro_tareas(original, normal)
     if filtro_tareas:
         return filtro_tareas
+
+    # "qué tengo hoy en el grupo Familia", "qué tengo esta semana de la carpeta Uni": la agenda de ahí
+    m = AGENDA_DE.match(normal)
+    if m:
+        accion = interpretar(original[:m.start('cola')], hoy, ahora)
+        if accion and accion.get('intencion') == 'listar' and not accion.get('persona') and not accion.get('filtro'):
+            accion[m.group('tipo')] = _recortar(original, *m.span('valor')).strip(' «»"\'')
+            return accion
 
     # "qué tengo esta semana" -> agenda completa (eventos, tareas y recordatorios);
     # "tareas de esta semana" -> solo tareas
@@ -688,7 +731,7 @@ def interpretar(texto, hoy=None, ahora=None):
             return {'intencion': 'renombrar', 'objeto': _recortar(original, *m.span('objeto')),
                     'nombre': nuevo[:1].upper() + nuevo[1:]}
 
-    accion = _interpretar_edicion(original, normal, hoy, ahora)
+    accion = _interpretar_poner_fecha(original, normal, hoy, ahora) or _interpretar_edicion(original, normal, hoy, ahora)
     if accion:
         return accion
 
@@ -884,6 +927,7 @@ _FILTROS_TAREA = [
     # Carpeta y grupo van antes que persona ("de la carpeta X" no es de la persona "la") y llegan hasta el final
     ('carpeta', re.compile(r'(?:(?:de|en)\s+(?:la\s+|mi\s+)?)?carpeta\s+(?P<valor>.+?)\s*[?!.]*$')),
     ('grupo', re.compile(r'(?:(?:del|de|en\s+el)\s+)?grupo\s+(?P<valor>.+?)\s*[?!.]*$')),
+    ('personales', re.compile(r'(?:personales|sin\s+grupo|(?:que\s+no\s+son\s+)?de\s+ningun\s+grupo|solo\s+para\s+mi)\b')),
     ('persona', re.compile(r'(?:de|asignadas\s+a|para)\s+(?P<valor>[a-z]+)\b')),
 ]
 _VALOR_FILTRO = {'alta': 'Alta', 'importantes': 'Alta', 'urgentes': 'Alta', 'media': 'Media', 'baja': 'Baja',

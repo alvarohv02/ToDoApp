@@ -55,8 +55,30 @@ def _enviar(cuerpo):
     return respuesta.ok
 
 
+# Límites de Meta para los mensajes con lista
+LIMITE_LISTA = 1024
+LIMITE_TITULO_FILA = 24
+LIMITE_DESCRIPCION_FILA = 72
+
+
+def _enviar_lista(telefono, texto, botones, atras=()):
+    """Mensaje con un botón «Ver temas» que abre una lista para elegir (la ayuda); al final, las de volver."""
+    opciones = list(botones) + [(id_, titulo, '') for id_, titulo in atras]
+    filas = [{'id': id_, 'title': titulo[:LIMITE_TITULO_FILA],
+              **({'description': descripcion[:LIMITE_DESCRIPCION_FILA]} if descripcion else {})}
+             for id_, titulo, descripcion in opciones[:10]]
+    return _enviar({'to': telefono, 'type': 'interactive', 'interactive': {
+        'type': 'list',
+        'body': {'text': texto[:LIMITE_LISTA]},
+        'action': {'button': 'Ver temas', 'sections': [{'title': 'Temas de ayuda', 'rows': filas}]},
+    }})
+
+
 def enviar_mensaje(telefono, texto):
     """Mensaje de texto libre. Solo funciona en las 24 h siguientes al último mensaje del usuario."""
+    botones = getattr(texto, 'botones', None)
+    if botones and len(texto) <= LIMITE_LISTA and _enviar_lista(telefono, texto, botones, getattr(texto, 'atras', ())):
+        return True  # si Meta no acepta la lista, va como texto normal (se puede elegir escribiendo el número)
     for inicio in range(0, len(texto), LIMITE_WHATSAPP):
         if not _enviar({'to': telefono, 'type': 'text', 'text': {'body': texto[inicio:inicio + LIMITE_WHATSAPP]}}):
             return False
@@ -181,6 +203,14 @@ def recibir_mensaje():
                         args=(telefono, mensaje['audio']['id']),
                         daemon=True,
                     ).start()
+                    continue
+
+                if mensaje.get('type') == 'interactive':
+                    # Se ha elegido un tema de la lista de ayuda: es como escribir «ayuda <tema>»
+                    eleccion = mensaje.get('interactive', {})
+                    elegido = (eleccion.get('list_reply') or eleccion.get('button_reply') or {}).get('id', '')
+                    texto = f'ayuda {elegido.split(":", 1)[1]}' if elegido.startswith('ayuda:') else 'ayuda'
+                    threading.Thread(target=_procesar, args=(telefono, texto), daemon=True).start()
                     continue
 
                 if mensaje.get('type') != 'text':

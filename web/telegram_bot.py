@@ -21,7 +21,7 @@ LIMITE_TELEGRAM = 4096
 # Comandos del menú de Telegram, traducidos a frases que entiende el motor de reglas
 COMANDOS = {
     '/start': ('ayuda', 'Cómo usar el bot'),
-    '/ayuda': ('ayuda', 'Ejemplos de lo que entiendo'),
+    '/ayuda': ('ayuda', 'Ayuda por temas'),
     '/hoy': ('qué tengo hoy', 'Tareas para hoy y atrasadas'),
     '/semana': ('qué tengo esta semana', 'Tareas de esta semana'),
     '/tareas': ('tareas', 'Todas las pendientes'),
@@ -74,15 +74,55 @@ def _autorizado(usuario):
     return str(usuario.get('id')) in permitidos or (usuario.get('username') or '').lower() in permitidos
 
 
+def _teclado(respuesta):
+    """Botones bajo el mensaje si la respuesta los trae (la ayuda), o None: los de elegir, de dos en dos,
+    y debajo los de volver atrás."""
+    botones = getattr(respuesta, 'botones', None) or []
+    atras = getattr(respuesta, 'atras', None) or []
+    if not (botones or atras):
+        return None
+    filas = [[{'text': titulo, 'callback_data': id_} for id_, titulo, _ in botones[i:i + 2]]
+             for i in range(0, len(botones), 2)]
+    if atras:
+        filas.append([{'text': titulo, 'callback_data': id_} for id_, titulo in atras])
+    return {'inline_keyboard': filas}
+
+
 def enviar_mensaje(chat_id, texto):
-    for inicio in range(0, len(texto), LIMITE_TELEGRAM):
-        trozo = texto[inicio:inicio + LIMITE_TELEGRAM]
+    teclado = _teclado(texto)
+    trozos = [texto[inicio:inicio + LIMITE_TELEGRAM] for inicio in range(0, len(texto), LIMITE_TELEGRAM)]
+    for numero, trozo in enumerate(trozos, 1):
+        extra = {'reply_markup': teclado} if teclado and numero == len(trozos) else {}
         try:
             # Las respuestas usan *negrita* al estilo WhatsApp, que coincide con el Markdown de Telegram
-            _api('sendMessage', chat_id=chat_id, text=trozo, parse_mode='Markdown')
+            _api('sendMessage', chat_id=chat_id, text=trozo, parse_mode='Markdown', **extra)
         except RuntimeError:
             # Un "_" o "*" suelto en el nombre de una tarea rompe el Markdown: se reenvía en texto plano
-            _api('sendMessage', chat_id=chat_id, text=trozo)
+            _api('sendMessage', chat_id=chat_id, text=trozo, **extra)
+
+
+def _boton_ayuda(pulsacion):
+    """Un botón del menú de ayuda: cambia ese mismo mensaje por el tema elegido (o vuelve al menú)."""
+    _api('answerCallbackQuery', callback_query_id=pulsacion['id'])
+    mensaje = pulsacion.get('message') or {}
+    chat_id = (mensaje.get('chat') or {}).get('id')
+    if chat_id is None or not _autorizado(pulsacion.get('from', {})):
+        return
+    tema = pulsacion['data'].split(':', 1)[1]
+    respuesta = asistente.responder(f'tg:{chat_id}', 'ayuda' if tema == 'menu' else f'ayuda {tema}')
+    datos = {'chat_id': chat_id, 'message_id': mensaje.get('message_id'), 'text': respuesta[:LIMITE_TELEGRAM]}
+    teclado = _teclado(respuesta)
+    if teclado:
+        datos['reply_markup'] = teclado
+    try:
+        _api('editMessageText', parse_mode='Markdown', **datos)
+    except RuntimeError as error:
+        if 'not modified' in str(error):  # dos pulsaciones seguidas en el mismo botón
+            return
+        try:
+            _api('editMessageText', **datos)
+        except RuntimeError:  # mensaje demasiado antiguo para editarlo: se manda uno nuevo
+            enviar_mensaje(chat_id, respuesta)
 
 
 def _texto_de(mensaje):
@@ -114,6 +154,9 @@ _botones = {}
 def registrar_botones(prefijo, funcion):
     """funcion(pulsacion) atenderá los botones cuyo callback_data empiece por «prefijo:»."""
     _botones[prefijo] = funcion
+
+
+registrar_botones('ayuda', _boton_ayuda)
 
 
 # Mensajes de texto que atienden otros módulos antes que el asistente
