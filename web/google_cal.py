@@ -439,7 +439,7 @@ def leer_evento_google(item, categoria_calendario=None):
             elif frecuencia == 'YEARLY' and cada_uno and 'COUNT' not in reglas:
                 datos['repeticion'] = 'anual'
             else:
-                return None, None  # repetición que la app no sabe representar (cada 2 semanas, varios días...)
+                return None, None  # repetición que la app no sabe representar (varios días de la semana, cada 3 semanas...)
         elif linea.startswith('EXDATE'):
             for valor in linea.split(':', 1)[1].split(','):
                 excepciones.add(f'{valor[:4]}-{valor[4:6]}-{valor[6:8]}')

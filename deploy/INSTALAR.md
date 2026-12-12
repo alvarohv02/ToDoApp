@@ -75,9 +75,9 @@ Primero, **para el bot que esté corriendo en el PC** (solo puede haber uno leye
 En PowerShell, en el PC:
 
 ```powershell
-cd C:\Users\alvar\Desktop\vs\Proy_Notion
+cd C:\ruta\a\Proy_Notion
 docker compose down
-scp -r C:\Users\alvar\Desktop\vs\Proy_Notion TU_USUARIO@IP_DEL_SERVIDOR:/tmp/notion
+scp -r C:\ruta\a\Proy_Notion TU_USUARIO@IP_DEL_SERVIDOR:/tmp/notion
 ```
 
 En el servidor [admin]:
@@ -104,7 +104,8 @@ docker compose logs -f                     # Ctrl+C para salir
 exit
 ```
 
-Comprueba que funciona escribiendo `hola` al bot de Telegram.
+Crea el administrador (ver *Usuarios e inicio de sesión*, más abajo), entra en la web, conecta tu Telegram
+en *Conexiones* y comprueba que funciona escribiendo `hola` al bot.
 
 ## 6. Publicar la web y el webhook de WhatsApp [admin]
 
@@ -145,7 +146,7 @@ Cuando cambie el código en el PC, copia solo `web/`, `deploy/`, el `Dockerfile`
 En PowerShell, en el PC:
 
 ```powershell
-cd C:\Users\alvar\Desktop\vs\Proy_Notion
+cd C:\ruta\a\Proy_Notion
 scp -r web deploy Dockerfile requirements.txt docker-compose.yml TU_USUARIO@IP_DEL_SERVIDOR:/tmp/notion-update
 ```
 
@@ -220,13 +221,14 @@ porque Let's Encrypt no llega a una IP de Tailscale.
 ## Usuarios e inicio de sesión [notion_bot]
 
 La web pide usuario y contraseña. Las contraseñas se guardan solo como hash (scrypt con sal).
-Cada usuario tiene sus **tareas**, su **calendario** y sus **recordatorios**, que nadie más ve; el
-**correo**, Google Calendar y el estado del bot solo los ve el administrador (el primer usuario que
-se crea). Lo que había antes de crear usuarios pasa a ser del administrador.
+Cada usuario tiene sus **tareas**, su **calendario**, sus **recordatorios**, sus **notas** y sus propias
+conexiones (Telegram, Google Calendar y correo), que nadie más ve salvo lo que comparta en un grupo. El
+estado del bot, los servicios del servidor y la gestión de usuarios solo los ve el administrador (el primer
+usuario que se crea). Lo que había antes de crear usuarios pasa a ser del administrador.
 
 El administrador se crea desde la terminal. Los demás se **registran desde la web** (enlace
 *Regístrate* en la página de inicio de sesión, o `/registro`): ponen su nombre, usuario, contraseña
-y, si quieren, su id de Telegram. La cuenta queda **pendiente** hasta que el
+y, si quieren, su id de Telegram (o lo conectan después desde *Conexiones*). La cuenta queda **pendiente** hasta que el
 administrador la aprueba en su página *Cuenta* (le llega un aviso por el bot y un número rojo junto
 a su nombre). Empiezan con todo vacío. Para desactivar el registro: `REGISTRO=no` en el `.env`.
 
@@ -241,7 +243,7 @@ docker exec -it notion-bot python usuarios.py chats USUARIO "34600333444,tg:9876
 docker exec -it notion-bot python usuarios.py borrar USUARIO
 ```
 
-**Chats del bot**: cada usuario pone su Telegram (al registrarse o después en *Cuenta*). El
+**Chats del bot**: cada usuario conecta su Telegram en *Conexiones* (o pone su id al registrarse). El
 **WhatsApp solo lo activa el administrador**, en su *Cuenta* → *Usuarios* → *💬 WhatsApp* de cada uno
 (el número de Meta es tuyo y cada conversación puede costar dinero). Lo que cree desde ellos es suyo y el resumen de buenos días le llega con lo
 suyo. El bot contesta a los usuarios aprobados sin tocar el `.env`. El administrador sin chats
@@ -249,12 +251,15 @@ apuntados se queda con todos los del `.env` que no sean de otro usuario. Con Wha
 modo de pruebas, Meta solo deja escribir a los números añadidos como destinatarios de prueba.
 
 **Grupos (familias)**: cualquier usuario crea un grupo en su página *Cuenta*, elige qué se puede
-compartir en él (tareas, calendario, recordatorios) e invita a otros por su nombre de usuario; el
-invitado acepta desde su *Cuenta* (le llega un aviso por el bot). Al crear una tarea, un evento o un
-recordatorio en la web se elige *Compartir con*: solo tú o uno de tus grupos. Lo del grupo lo ven y
-lo cambian todos sus miembros (también por el bot), solo quien lo creó puede dejar de compartirlo, y
-los recordatorios del grupo avisan a cada miembro por su chat. Si sale la última persona, el grupo
-se borra y lo compartido vuelve a ser solo de quien lo creó.
+compartir en él (tareas, calendario, recordatorios, notas) y es su **administrador**: el único que invita
+a otros por su nombre de usuario y retira invitaciones. El invitado acepta desde su *Cuenta* (le llega un
+aviso por el bot). Al crear una tarea, un evento, un recordatorio o una nota se elige si es solo tuyo o de
+uno de tus grupos. Los eventos, recordatorios y notas del grupo los ven y los cambian todos sus miembros
+(también por el bot), y los recordatorios del grupo avisan a cada miembro por su chat. Cada **tarea** del
+grupo solo la ven el administrador, quien creó su carpeta, quien la creó, su persona encargada y a quien
+se elija en *Quién más la ve*; el administrador puede elegir ver solo las suyas, en todo el grupo o en
+cada carpeta. Si sale el administrador, pasa a serlo el miembro más antiguo; si sale la última persona,
+el grupo se borra y lo compartido vuelve a ser solo de quien lo creó.
 
 **Contraseña olvidada**: no hay correo, así que el administrador pulsa *🔑 Enlace de contraseña*
 junto a esa persona en su *Cuenta*. El bot le manda por Telegram (o por WhatsApp si no tiene
@@ -278,12 +283,12 @@ La web es una *app instalable* (PWA): desde Safari o Chrome se añade a la panta
 abre a pantalla completa, con su icono, como cualquier otra app. No pasa por la App Store ni hay
 que pagar nada. Hace falta HTTPS, y como Let's Encrypt no llega a una IP de Tailscale, se usa el
 certificado que Tailscale emite para el nombre de la máquina (`tailscale status` lo muestra,
-tiene la forma `NOMBRE_TAILSCALE.ts.net`). Si ya tienes Nextcloud con ese certificado, el primer
-comando solo lo renueva.
+tiene la forma `NOMBRE_TAILSCALE.ts.net`). Si ya tienes ese certificado para otro servicio, usa sus
+archivos y cambia la ruta en `nginx-notion-app.conf`.
 
 ```bash
 sudo mkdir -p /etc/nginx/ts-certs
-sudo tailscale cert --cert-file /etc/nginx/ts-certs/nextcloud.crt --key-file /etc/nginx/ts-certs/nextcloud.key NOMBRE_TAILSCALE.ts.net
+sudo tailscale cert --cert-file /etc/nginx/ts-certs/tailscale.crt --key-file /etc/nginx/ts-certs/tailscale.key NOMBRE_TAILSCALE.ts.net
 sudo cp /opt/notion/deploy/nginx-notion-app.conf /etc/nginx/sites-available/notion-app
 sudo sed -i 's/NOMBRE_TAILSCALE/mi-servidor.tailXXXX/' /etc/nginx/sites-available/notion-app   # tu nombre, sin ".ts.net"
 sudo ln -s /etc/nginx/sites-available/notion-app /etc/nginx/sites-enabled/
@@ -352,6 +357,9 @@ Las secciones siguientes explican esa forma antigua, desde el servidor.
 
 ## Sincronizar con Google Calendar desde el servidor (opcional)
 
+Lo normal es que cada uno lo conecte en la web (*Conexiones* → *Google Calendar*). Esta forma, desde el
+`.env`, solo vale para el administrador.
+
 Los eventos y las tareas con fecha límite se copian a un calendario **"Mi Notion"** de tu cuenta de
 Google, y lo que crees, cambies o borres en ese calendario (por ejemplo desde el iPhone) vuelve a la web
 en 1-2 minutos. La app solo tiene permiso sobre los calendarios que crea ella, no sobre el resto.
@@ -370,7 +378,7 @@ en 1-2 minutos. La app solo tiene permiso sobre los calendarios que crea ella, n
 ### 2. Dar permiso (una vez, en tu PC)
 
 ```powershell
-cd C:\Users\alvar\Desktop\vs\Proy_Notion
+cd C:\ruta\a\Proy_Notion
 python deploy\autorizar_google.py
 ```
 
@@ -400,9 +408,13 @@ Detalles:
 - Las tareas salen como "☑ nombre" (y "✅" cuando están terminadas). Si cambias su fecha en el móvil,
   cambia en la web; si la borras del calendario en el móvil, la tarea pierde la fecha (no se borra).
 - Si cambias lo mismo en la web y en el móvil antes de que se sincronice, gana lo de la web.
-- Las repeticiones que la app no admite (diarias, varios días por semana en un solo evento...) no se importan.
+- Se importan las repeticiones que tiene la app (cada día, cada semana, cada 2 semanas, cada mes y cada año).
+  Las demás (varios días de la semana en un solo evento, «el primer lunes de cada mes», cada 3 semanas...) no.
 
 ## Conectar el correo desde el servidor (opcional)
+
+Lo normal es que cada uno conecte sus correos en la web (*Conexiones* → *Correo*), con los pasos para
+Gmail, iCloud, Yahoo, la universidad o el trabajo. Esta forma, desde el `.env`, solo vale para el administrador.
 
 El panel de inicio, la página **Correos** y el bot («correos», «lee 2», «archiva 1»…) leen los no leídos
 de la bandeja de entrada por IMAP. Cada cuenta necesita una **contraseña de aplicación**: una clave aparte
@@ -429,7 +441,6 @@ y una contraseña que permita IMAP:
 En `/opt/notion/.env` (`sudo nano /opt/notion/.env`), por ejemplo con una cuenta de Gmail y una de la universidad:
 
 ```
-NOMBRE_USUARIO=Álvaro
 CORREO_CUENTAS=personal,uni
 CORREO_PERSONAL_NOMBRE=Personal
 CORREO_PERSONAL_USUARIO=tu.correo@gmail.com

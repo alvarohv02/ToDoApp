@@ -79,7 +79,13 @@ def limpiar():
 
 
 def _chat_telegram():
-    """El primer id numérico de TELEGRAM_ALLOWED_USERS (los @usuarios no sirven para enviar)."""
+    """El Telegram del administrador (el que conectó en la web) o, si no tiene, el primer id numérico de
+    TELEGRAM_ALLOWED_USERS (los @usuarios no sirven para enviar)."""
+    import usuarios  # aquí, para no cargar el módulo de usuarios al importar este
+    admin = db.obtener_usuario(db.id_admin_principal()) if db.hay_usuarios() else None
+    for chat in (usuarios.chats_de(admin) if admin else []):
+        if chat.startswith('tg:'):
+            return chat[3:]
     for usuario in os.getenv('TELEGRAM_ALLOWED_USERS', '').split(','):
         if usuario.strip().isdigit():
             return usuario.strip()
@@ -89,7 +95,7 @@ def _chat_telegram():
 def enviar_por_telegram(ruta):
     chat = _chat_telegram()
     if not (os.getenv('TELEGRAM_TOKEN') and chat):
-        log.warning('COPIA_TELEGRAM activado pero falta TELEGRAM_TOKEN o un id numérico en TELEGRAM_ALLOWED_USERS')
+        log.warning('COPIA_TELEGRAM activado pero falta TELEGRAM_TOKEN o el administrador no tiene Telegram conectado')
         return False
     url = f'https://api.telegram.org/bot{os.getenv("TELEGRAM_TOKEN")}/sendDocument'
     with open(ruta, 'rb') as archivo:

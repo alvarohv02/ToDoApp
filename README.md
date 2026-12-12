@@ -1,6 +1,8 @@
 # ToDoApp
 
-Aplicación web tipo Notion para gestionar tareas con vista de tablero, tabla y calendario.
+Aplicación web tipo Notion para organizar tareas (tablero y tabla, con carpetas), calendario, recordatorios,
+notas y el correo sin leer, con cuentas de usuario y grupos para compartir. Se usa desde la web (también
+instalable como app en el móvil) y desde un asistente por WhatsApp y Telegram.
 
 ## Asistente por WhatsApp y Telegram
 
@@ -9,7 +11,9 @@ Puedes gestionar las tareas escribiendo en lenguaje natural por WhatsApp o por T
 no se usa ningún servicio de IA externo. Lo único externo son las propias plataformas de
 mensajería (WhatsApp Cloud API de Meta y Bot API de Telegram), que entregan los mensajes.
 
-Escribe *ayuda* en el chat para ver ejemplos. Entiende, entre otras:
+Escribe *ayuda* en el chat para ver un menú de temas, y dentro de cada tema, subtemas más concretos
+(botones en Telegram, lista en WhatsApp; también vale escribir *ayuda calendario*, *ayuda asignar* o el
+número que sale al lado). Entiende, entre otras:
 
 - Crear: "apunta llamar al dentista el viernes, urgente", "tengo que comprar pan mañana",
   "añade informe para el día 15 asignada a Marta"
@@ -37,7 +41,7 @@ Las tareas se buscan por parecido ("lo del dentista" → "Llamar al dentista"); 
 - `web/whatsapp.py`: webhook de WhatsApp Cloud API (Meta llama a tu servidor: necesita dominio y HTTPS).
 - `web/telegram_bot.py`: bot de Telegram por long polling (tu servidor pregunta a Telegram:
   no necesita dominio, HTTPS ni abrir puertos). Se arranca solo junto a la web si hay `TELEGRAM_TOKEN`.
-  Comandos de menú: /hoy, /semana, /tareas, /atrasadas, /ayuda.
+  Comandos de menú: /hoy, /semana, /tareas, /sinfecha, /atrasadas, /recordatorios, /correos, /deshacer, /ayuda.
 - `web/herramientas.py` y `web/db.py`: operaciones sobre las tareas en el SQLite que comparte con la web.
 - `web/llm_local.py` (opcional, desactivado por defecto): pasa a un LLM local con [Ollama](https://ollama.com)
   lo que las reglas no entienden. Solo merece la pena con >= 8 GB de RAM y CPU con AVX2 o GPU
@@ -46,9 +50,10 @@ Las tareas se buscan por parecido ("lo del dentista" → "Llamar al dentista"); 
 ### Crear el bot de Telegram
 
 1. En Telegram, abre @BotFather → `/newbot` → elige nombre y usuario del bot.
-2. Copia el token en `TELEGRAM_TOKEN` y pon tu @usuario (y el de la otra persona) en `TELEGRAM_ALLOWED_USERS`.
-3. Reinicia el servicio y escribe al bot. Si alguien no autorizado le escribe, el bot le dice su id
-   para que puedas añadirlo.
+2. Copia el token en `TELEGRAM_TOKEN` del `.env` y reinicia el servicio.
+3. Cada usuario conecta su Telegram desde la web, en *Conexiones* → *Conectar con Telegram* (se abre el bot
+   y basta con pulsar *Iniciar*). No hace falta tocar el `.env` para cada persona; `TELEGRAM_ALLOWED_USERS`
+   solo sirve para usar el bot antes de crear usuarios.
 
 ### Despliegue en el servidor con Docker
 
@@ -71,84 +76,42 @@ Uso diario:
 | Parar | `docker compose down` |
 | Copia de seguridad | `cp data/tareas.sqlite3 ~/tareas-$(date +%F).sqlite3` |
 
-El contenedor solo escucha en `127.0.0.1:5000`. Para que WhatsApp llegue desde Internet:
+El contenedor solo escucha en `127.0.0.1:5000`; nginx lo publica (`deploy/nginx-notion.conf`, instrucciones
+dentro y en `deploy/INSTALAR.md`):
 
-1. HTTPS público solo para `/webhook/`: `deploy/nginx-notion.conf` + certbot (instrucciones dentro).
-   Necesitas el registro DNS `bot` → tu IP pública y los puertos 80/443 redirigidos en el router.
+1. HTTPS con certbot para la web y el webhook de WhatsApp. Necesitas el registro DNS `bot` → tu IP pública
+   y los puertos 80/443 redirigidos en el router. La web pide usuario y contraseña en todas las páginas
+   (salvo entrar, registrarse y las páginas legales) y nginx limita los intentos de entrar.
 2. En developers.facebook.com → tu app → WhatsApp → Configuración: URL de callback
    `https://bot.tudominio.es/webhook/`, verify token = `WHATSAPP_VERIFY_TOKEN`, y suscríbete a `messages`.
 
 Telegram no necesita nada de esto: funciona en cuanto el contenedor arranca.
 
-La web no tiene login: no la publiques en Internet, solo el webhook.
-El bot solo responde a los números de `WHATSAPP_ALLOWED_NUMBERS` y a los usuarios de `TELEGRAM_ALLOWED_USERS`.
-Si solo usas Telegram, puedes saltarte nginx, certbot y la configuración del dominio.
+El bot solo contesta a los usuarios aprobados en la web (con su Telegram conectado o el WhatsApp que les
+active el administrador) y a los chats de `WHATSAPP_ALLOWED_NUMBERS` / `TELEGRAM_ALLOWED_USERS` del `.env`.
 
-# Task Planner
-
-Simple planning app with **two views** (Kanban Board and Table) built with **HTML, CSS, and JavaScript** using **Vue 3 (CDN)**. It supports **drag & drop** between columns, **adding** modifying and **deleting** tasks.
-
-## Features
-
-* **Two views**:
-  * **Board (Kanban)**: columns *Sin Empezar*, *En Curso*, *Terminado* with native **drag & drop**.
-  * **Table**: full list with *Nombre, Importancia, Status, Fecha de Creación, Fecha Límite, Persona Encargada*.
-* **Add tasks** via a collapsible form (toolbar **➕** button).
-* **Delete tasks**:
-  * On board: delete button on each card.
-  * In table: **three‑dot menu (⋮)** → *Edit* / *Delete*.
-* **Date picker**
-
-## Project structure
+## Estructura del proyecto
 
 ```
 /web
- ├── templates
-      ├── base.html            (menú lateral / barra inferior en móvil, tema claro/oscuro)
-      ├── index.html           (panel "Hoy")
-      ├── tareas.html          (tablero y tabla, Vue 3)
-      ├── calendar.html        (calendario, eventos y agenda con filtros)
-      └── recordatorios.html
- ├── static
-      ├── css/app.css          (una sola hoja de estilos con el sistema de diseño)
-      ├── js/app.js
-      └── img/
- ├── app.py, db.py, ...        (servidor Flask, bot y base de datos)
+ ├── app.py                 servidor Flask (páginas y API)
+ ├── db.py                  base de datos SQLite (data/tareas.sqlite3)
+ ├── sesiones.py, usuarios.py, grupos.py, conexiones.py   cuentas, grupos y conexiones de cada usuario
+ ├── asistente.py, reglas.py, fechas.py, herramientas.py, ayuda.py   el asistente del bot
+ ├── whatsapp.py, telegram_bot.py, transcripcion.py       mensajería y notas de voz
+ ├── google_cal.py, correo.py, avisos.py, resumen.py, copias.py, ...   tareas en segundo plano
+ ├── templates/             páginas (Jinja); tareas.html usa Vue 3 desde CDN, sin compilar nada
+ └── static/                css/app.css (todo el diseño), js/app.js, js/sw.js (app instalable)
+/deploy                     instalación en el servidor (INSTALAR.md) y configuración de nginx
 ```
 
-## Dependencies
-
-* **Vue 3** via CDN (no build step):
-
-```html
-<script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-```
-
-* Flask
+## Ejecutar en local
 
 ```powershell
-pip install Flask
+pip install -r requirements.txt
+copy .env.example .env      # y rellena lo que vayas a usar (todo es opcional salvo para el bot)
+cd web
+python app.py               # http://localhost:5000
 ```
 
-## How to run
-
-* Run ```app.py``` in file explorer (vscode may cause problems if run through it)
-* Open localhost on any browser (most likely port 5000)
-
-## Key functionality
-
-* **Drag & Drop**: drag a task card and drop it into another column to change its `status`.
-* **Form toggle (+)**: the **➕** button shows/hides the new task form.
-* **⋮ Menu in the table**: clicking opens a small panel with *Edit* and *Delete*.
-
-## Customization
-
-* **Statuses**: edit the array `['Sin Empezar', 'En Curso', 'Terminado']` in `index.html` (board section) or map statuses in `app.js` and `.status.*` in `style_tareas.css`.
-* **Colors**: tweak the variables at the top of `static/css/app.css` (light and dark theme).
-* **Validation**: in `agregarTarea()` (addTask) enforce required fields or normalize date format.
-
-## Credits
-
-* UI inspired by **Notion/Trello**-style tools.
-* Built with **Vue 3** (CDN) for simplicity.
-
+La primera vez, crea el administrador con `python usuarios.py crear` (dentro de `web/`).

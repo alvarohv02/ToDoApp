@@ -2,27 +2,35 @@
 {% block titulo %}Política de privacidad{% endblock %}
 {% block contenido %}
 <h1>Política de privacidad</h1>
-<p>Última actualización: noviembre de 2026.</p>
+<p>Última actualización: diciembre de 2026.</p>
 
-<p>Mi Notion es una aplicación de uso personal. Esta política explica qué datos maneja y cómo.</p>
+<p>Mi Notion es una aplicación privada, para su propietario y las personas a las que da acceso. Esta política
+explica qué datos maneja y cómo.</p>
 
 <h2>Qué datos se tratan</h2>
 <ul>
-    <li>Las tareas, eventos y recordatorios que el usuario crea en la aplicación.</li>
-    <li>Si se activa la integración con Google Calendar: los eventos del calendario «Mi Notion» que la propia
-        aplicación crea en la cuenta de Google del usuario. La aplicación usa el permiso
+    <li>Los datos de la cuenta: nombre, nombre de usuario y la contraseña, guardada solo como hash.</li>
+    <li>Las tareas, eventos, recordatorios y notas que el usuario crea en la aplicación, y lo que comparte en
+        sus grupos con otros usuarios.</li>
+    <li>Si usa el asistente: su id de Telegram o su número de WhatsApp y los mensajes que intercambia con el
+        asistente. Las notas de voz se convierten a texto en el propio servidor y no se guardan.</li>
+    <li>Si conecta su correo: la dirección y la contraseña de aplicación (guardada cifrada). Los correos no
+        leídos se consultan para mostrarlos, sin guardarlos.</li>
+    <li>Si conecta Google Calendar: los eventos de los calendarios «Mi Notion · …» que la propia aplicación
+        crea en la cuenta de Google del usuario. La aplicación usa el permiso
         <code>calendar.app.created</code>, que solo da acceso a los calendarios creados por ella;
         no puede ver ni modificar ningún otro calendario, correo ni dato de la cuenta de Google.</li>
 </ul>
 
 <h2>Para qué se usan</h2>
-<p>Únicamente para mostrar y sincronizar la agenda del propio usuario entre la aplicación y su Google Calendar.
-No se usan con fines publicitarios, no se analizan con fines comerciales y no se venden ni se ceden a terceros.</p>
+<p>Únicamente para que el usuario organice sus cosas desde la web y el asistente, para compartir con sus
+grupos lo que él decida y para sincronizar su agenda con su Google Calendar. No se usan con fines publicitarios, no se analizan con fines comerciales y no se venden ni se ceden a terceros.</p>
 
 <h2>Dónde se guardan</h2>
-<p>En un servidor privado del propietario. Los datos de Google Calendar quedan, además, en la propia cuenta de
-Google del usuario. El acceso a Google se guarda como un token en ese servidor y puede revocarse en cualquier
-momento desde <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<p>En un servidor privado del propietario. Los mensajes del asistente pasan además por Telegram o WhatsApp
+(Meta), que son quienes los entregan; no se usa ningún servicio de inteligencia artificial externo. Los datos
+de Google Calendar quedan, además, en la propia cuenta de Google del usuario. El acceso a Google se guarda
+cifrado en ese servidor y puede revocarse en cualquier momento desde la página Conexiones o desde <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 
 <h2>Uso de datos de Google</h2>
 <p>El uso que Mi Notion hace de la información recibida de las APIs de Google cumple la
@@ -30,6 +38,7 @@ momento desde <a href="https://myaccount.google.com/permissions">myaccount.googl
 incluidos los requisitos de uso limitado.</p>
 
 <h2>Borrado</h2>
-<p>Al revocar el acceso o eliminar el calendario «Mi Notion» de Google, la aplicación deja de sincronizar.
-Los datos de la aplicación pueden borrarse en cualquier momento a petición del usuario.</p>
+<p>Al desconectar Google en la página Conexiones, revocar el acceso o eliminar los calendarios «Mi Notion · …»
+de Google, la aplicación deja de sincronizar. Los datos de la aplicación pueden borrarse en cualquier momento a
+petición del usuario.</p>
 {% endblock %}

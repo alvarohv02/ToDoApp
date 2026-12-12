@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 MAX_ITERACIONES = 5
 
-SYSTEM_PROMPT = f"""Eres un asistente de organización personal que habla por WhatsApp.
+SYSTEM_PROMPT = f"""Eres un asistente de organización personal que habla por WhatsApp y Telegram.
 Gestionas la lista de tareas del usuario usando SOLO las herramientas disponibles.
 
 Campos de una tarea:

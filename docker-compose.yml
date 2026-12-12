@@ -7,7 +7,7 @@ services:
     env_file: .env
     environment:
       TZ: Europe/Madrid
-    # Solo accesible desde el propio servidor: nginx publica /webhook/ hacia fuera
+    # Solo accesible desde el propio servidor: nginx publica la web y el webhook hacia fuera
     ports:
       - "127.0.0.1:5000:5000"
     # La base de datos vive fuera del contenedor para no perderla al actualizar

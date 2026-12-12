@@ -74,8 +74,9 @@ def destinos():
     """A quién se envía: una lista de personas, cada una con sus chats por orden de preferencia.
 
     RESUMEN_DESTINOS usa el formato de CUENTAS_VINCULADAS: personas separadas por ';' y chats por ','
-    ("34600111222,tg:123456789"). Si está vacío: tu WhatsApp (el primero de WHATSAPP_ALLOWED_NUMBERS)
-    y, si no se puede, tu Telegram (el primer id numérico de TELEGRAM_ALLOWED_USERS).
+    ("34600111222,tg:123456789"). Si está vacío: cada usuario, en su WhatsApp y, si no se puede, en su
+    Telegram. Sin usuarios creados: el primero de WHATSAPP_ALLOWED_NUMBERS y el primer id numérico de
+    TELEGRAM_ALLOWED_USERS.
     """
     configurados = [[c.strip() for c in grupo.split(',') if c.strip()]
                     for grupo in os.getenv('RESUMEN_DESTINOS', '').split(';')]
