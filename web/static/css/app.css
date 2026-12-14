@@ -1639,35 +1639,6 @@ tbody tr:last-child td {
     padding: 1rem;
 }
 
-.calendar-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem 1rem;
-    padding: 0 0.25rem 0.85rem;
-}
-
-.legend-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: var(--text-muted);
-}
-
-.legend-item::before {
-    content: "";
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
-    background: var(--color-categoria, var(--warning));
-}
-
-.legend-task::before {
-    background: none;
-    border: 2px dotted var(--warning);
-}
-
 .calendar-grid {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -4585,4 +4556,73 @@ html.cargando-datos .carga-datos {
   align-self: center;
   color: var(--success, #2e9e5b);
   font-weight: 600;
+}
+
+/* ---------- Conexiones: otros calendarios de Google ---------- */
+.google-externos {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+}
+
+.google-externos-titulo {
+    margin: 0 0 0.4rem;
+    font-size: 1rem;
+}
+
+.google-externos-lista {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.google-externos-lista .is-error {
+    color: var(--danger);
+}
+
+.google-externo {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+    padding: 0.3rem 0;
+    cursor: pointer;
+}
+
+.google-externo span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.google-externo-color {
+    flex: none;
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 50%;
+}
+
+/* Eventos de otros calendarios: solo para verlos */
+.calendar-event.is-externo {
+    border-left-style: dashed;
+}
+
+/* ---------- Calendario: qué se muestra en el mes ---------- */
+.calendar-mostrar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0 0.25rem 0.85rem;
+}
+
+.calendar-mostrar-titulo {
+    color: var(--text-faint);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.filtro-tipo.tipo-externo {
+    border-style: dashed;
 }

@@ -100,6 +100,8 @@ def _linea_evento(evento, hoy, con_fecha=True):
     partes = [formatear(evento['fecha'], hoy)] if con_fecha else []
     if eventos.horario(evento):
         partes.append(eventos.horario(evento))
+    if evento.get('externo') and evento['categoria'] != 'Cumpleaños':
+        partes.append(f'📅 {evento["calendario"]}')  # de otro calendario de Google
     emoji = eventos.EMOJI_CATEGORIA.get(evento['categoria'], '📌')
     return f'- {emoji} *{evento["titulo"]}*' + (f' · {" · ".join(partes)}' if partes else '')
 
@@ -186,7 +188,8 @@ def _agenda(telefono, titulo, desde, hasta, hoy, con_atrasadas=False, grupo=None
             tareas = [t for t in tareas if t.get('carpeta_id') == carpeta['id']]
         return tareas
 
-    lista_eventos = [] if carpeta else eventos.en_rango(desde, hasta)
+    # Con un grupo o una carpeta, sus otros calendarios de Google no pintan nada
+    lista_eventos = [] if carpeta else eventos.en_rango(desde, hasta, externos=not grupo)
     if grupo:
         lista_eventos = [e for e in lista_eventos if e.get('grupo_id') == grupo['id']]
     secciones = [
@@ -325,7 +328,7 @@ def _listar_eventos(periodo, categoria, hoy):
     titulo = _titulo_periodo(periodo, desde, hasta)
     if desde is None:
         desde, hasta, titulo = hoy, hoy + timedelta(days=30), 'Próximos 30 días'
-    lista = [e for e in eventos.en_rango(desde, hasta) if categoria is None or e['categoria'] == categoria]
+    lista = [e for e in eventos.en_rango(desde, hasta, externos=True) if categoria is None or e['categoria'] == categoria]
     nombre = {'Clase': 'clases', 'Cumpleaños': 'cumpleaños', 'Examen': 'exámenes'}.get(categoria, 'eventos')
     if not lista:
         return f'No hay {nombre} en ese periodo.'

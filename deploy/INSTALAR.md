@@ -345,6 +345,11 @@ solo, con instrucciones paso a paso y sin tocar el servidor:
   con su propia cuenta de Google. Antes, el administrador tiene que crear una vez la app de Google
   de tipo *Aplicación web* y pegar su ID y su secreto en la misma página (sección *App de Google*,
   con los pasos y la dirección de vuelta para copiar). Hace falta `URL_PUBLICA` en el `.env`.
+  Si además da permiso para *ver* sus calendarios, cada uno elige ahí qué otros calendarios de su Google
+  quiere ver en la app (los cumpleaños de sus contactos, el principal, los compartidos…): salen en el
+  calendario, en el inicio y en el bot, solo para verlos. Para eso, la app de Google tiene que tener
+  también el permiso `calendar.readonly` (en *Acceso a los datos*), y quien ya tenía Google conectado
+  tiene que volver a conectarlo (no se pierde ni se duplica nada).
 - **Correo**: dirección y contraseña de aplicación (Gmail, iCloud, Yahoo o cualquier IMAP público).
   Se comprueba antes de guardarla.
 

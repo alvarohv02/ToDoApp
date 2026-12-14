@@ -79,8 +79,9 @@
         <h2 class="card-title">📅 Google Calendar</h2>
         <p class="card-text">Tus eventos y tus tareas con fecha aparecen en tu Google Calendar (y en el calendario del
             móvil, si usas Google). Lo que cambies allí vuelve aquí. Se crean unos calendarios propios («Mi Notion ·
-            Clases», «Mi Notion · Tareas»…): la app <strong>solo puede ver y tocar esos</strong>, nunca el resto de tu
-            Google Calendar.</p>
+            Clases», «Mi Notion · Tareas»…): la app <strong>solo puede cambiar esos</strong>, nunca el resto de tu
+            Google Calendar. Además, puedes ver aquí otros calendarios tuyos, como los cumpleaños de tus contactos
+            (solo para verlos: se cambian en Google).</p>
 
         {% if google.configurado %}
         {% if google.error %}
@@ -93,6 +94,28 @@
         {% endif %}
         <p class="card-text">En el iPhone: Ajustes → Calendario → Cuentas → añade tu cuenta de Google con «Calendarios» activado.
             En Android, la app Google Calendar ya los muestra (si no, marca «Mi Notion» en el menú).</p>
+
+        <div class="google-externos" data-google-externos>
+            <h3 class="google-externos-titulo">Ver otros calendarios de tu Google</h3>
+            {% if google_env %}
+            <p class="card-text"><small>Con la conexión configurada en el servidor no se pueden ver otros calendarios.
+                Conecta tu Google desde aquí para poder hacerlo.</small></p>
+            {% elif not google_lee %}
+            <p class="card-text">Los cumpleaños de tus contactos, tu calendario principal o los que te han compartido
+                pueden salir en el calendario, en el inicio y en el bot (solo para verlos). Para eso, Google tiene que
+                darte permiso para <strong>ver</strong> tus calendarios: vuelve a conectar y marca las dos casillas.
+                No se pierde nada de lo que ya tienes sincronizado.</p>
+            <a class="btn btn-primary" href="/google/conectar">🔓 Dar permiso para ver mis calendarios</a>
+            {% else %}
+            <p class="card-text">Marca los que quieras ver en el calendario, en el inicio y en el bot. Salen con su
+                color y no se pueden cambiar desde aquí: se cambian en Google.</p>
+            <form class="google-externos-lista" data-google-externos-form>
+                <p class="card-text" data-google-externos-estado>Cargando tus calendarios…</p>
+                <div data-google-externos-opciones></div>
+                <button type="submit" class="btn btn-primary" hidden data-google-externos-guardar>Guardar</button>
+            </form>
+            {% endif %}
+        </div>
         {% if google_env %}
         <p class="card-text"><small>Esta conexión está configurada en el servidor.</small></p>
         {% else %}
@@ -110,7 +133,8 @@
             <li>Pulsa <strong>Conectar con Google</strong> y elige tu cuenta.</li>
             <li>Si sale <em>«Google no ha verificado esta aplicación»</em>, es normal (es una app privada): pulsa
                 <strong>Configuración avanzada</strong> y después <strong>Ir a Mi Notion</strong>.</li>
-            <li>Si te pide elegir permisos, <strong>marca la casilla del calendario</strong> y pulsa <strong>Continuar</strong>.</li>
+            <li>Si te pide elegir permisos, <strong>marca las casillas del calendario</strong> y pulsa <strong>Continuar</strong>
+                (la de «ver» es para poder enseñarte aquí otros calendarios tuyos, como los cumpleaños).</li>
             <li>Volverás aquí. En un par de minutos tendrás tus eventos en Google Calendar.</li>
         </ol>
         <a class="btn btn-primary" href="/google/conectar">📅 Conectar con Google</a>
@@ -262,7 +286,9 @@
                     configurada: tipo <strong>Externo</strong>, nombre «Mi Notion» y tu correo.
                     <ul>
                         <li>En <strong>Acceso a los datos</strong> → <strong>Añadir o quitar permisos</strong>, añade
-                            <code>https://www.googleapis.com/auth/calendar.app.created</code>.</li>
+                            <code>https://www.googleapis.com/auth/calendar.app.created</code> y
+                            <code>https://www.googleapis.com/auth/calendar.readonly</code> (este último, para poder ver
+                            otros calendarios, como los cumpleaños de los contactos).</li>
                         <li>En <strong>Público</strong>, pulsa <strong>Publicar aplicación</strong> (pasa a «En producción»).
                             <em>Importante</em>: en modo «Prueba» solo entran los correos que añadas a mano como usuarios de
                             prueba y el permiso caduca cada 7 días. No hace falta pedir la verificación a Google: la gente

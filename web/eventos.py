@@ -194,13 +194,37 @@ def _fechas(evento, desde, hasta):
         yield inicio
 
 
-def en_rango(desde, hasta):
+def _externos(desde, hasta):
+    """Los eventos de los otros calendarios de Google del usuario, con la forma de una ocurrencia.
+
+    Solo para verlos: llevan externo=True, el nombre de su calendario y el enlace para abrirlos en Google.
+    """
+    import reglas  # aquí, para no cargar el motor de reglas si no hace falta
+    lista = []
+    for e in db.eventos_externos_en(db.id_dueno(), desde.isoformat(), hasta.isoformat()):
+        if e['cumple']:
+            categoria = 'Cumpleaños'
+        else:
+            normal = reglas.normalizar(e['titulo'])
+            categoria = next((c for patron, c in reglas.CATEGORIA_EVENTO if patron.search(normal)), 'Otro')
+        dias = (date.fromisoformat(e['fecha_fin']) - date.fromisoformat(e['fecha'])).days if e['fecha_fin'] else 0
+        lista.append({'id': f'g-{e["cal_id"]}-{e["uid"]}', 'externo': True, 'calendario': e['calendario'],
+                      'color': e['color'], 'enlace': e['enlace'], 'titulo': e['titulo'], 'categoria': categoria,
+                      'fecha': e['fecha'], 'fecha_inicio': e['fecha'], 'fecha_fin': e['fecha_fin'], 'dias': dias,
+                      'hora_inicio': e['hora_inicio'], 'hora_fin': e['hora_fin'], 'repeticion': '', 'hasta': '',
+                      'grupo_id': None, 'persona': ''})
+    return lista
+
+
+def en_rango(desde, hasta, externos=False):
     """Ocurrencias de todos los eventos entre dos fechas (incluidas), ordenadas por fecha y hora.
 
     Cada ocurrencia es el evento con 'fecha' = el día en que empieza esa vez, 'fecha_fin' = el día en que
     termina (vacío si es el mismo), 'dias' = cuántos días después termina y 'fecha_inicio' = la fecha original.
+    Con externos=True, también los de los otros calendarios de Google que el usuario ha elegido ver (solo
+    para mostrarlos: no se pueden cambiar desde la app).
     """
-    ocurrencias = []
+    ocurrencias = _externos(desde, hasta) if externos else []
     excepciones = db.excepciones_por_evento()
     for evento in db.listar_eventos():
         quitados = excepciones.get(evento['id'], set())

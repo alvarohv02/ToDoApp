@@ -285,7 +285,7 @@ def eventos_api():
         return jsonify({'error': 'Indica desde y hasta en formato AAAA-MM-DD'}), 400
     if (hasta - desde).days > 400:
         return jsonify({'error': 'Rango demasiado grande'}), 400
-    return jsonify(eventos.en_rango(desde, hasta))
+    return jsonify(eventos.en_rango(desde, hasta, externos=True))  # también sus otros calendarios de Google
 
 
 @app.route('/api/eventos/<int:evento_id>', methods=['PUT', 'DELETE'])

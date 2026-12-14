@@ -13,6 +13,7 @@ import secrets
 import threading
 
 from flask import Blueprint, g, jsonify, redirect, render_template, request, session, url_for
+import requests
 
 import cifrado
 import correo
@@ -53,6 +54,7 @@ def _pagina(mensaje=None, error=None, codigo=None, estado_http=200):
         telegram=_telegram_de(usuario), bot=bot, codigo=codigo, minutos_codigo=MINUTOS_CODIGO,
         enlace_telegram=f'https://t.me/{bot}?start={codigo}' if bot and codigo else '',
         google=google, google_env=google_cal.desde_el_env(usuario['id']), google_disponible=bool(app_google),
+        google_lee=google_cal.puede_leer(usuario['id']),
         app_google_id=app_google[0] if app_google else '', redirect_google=_redirect_google(),
         correos=correo.resumen_cuentas(), max_correos=correo.MAX_CUENTAS,
     ), estado_http
@@ -106,6 +108,28 @@ def conectar():
 def telegram_estado():
     """Para que la página note sola que ya se ha conectado Telegram (tras pulsar «Iniciar» en el bot)."""
     return jsonify({'conectado': bool(_telegram_de(db.obtener_usuario(g.usuario['id'])))})
+
+
+@conexiones_bp.route('/api/google/calendarios', methods=['GET', 'POST'])
+def google_calendarios():
+    """GET: los otros calendarios de su cuenta de Google y cuáles ve. POST {ids: [...]}: elige cuáles ver."""
+    if not google_cal.configurado():
+        return jsonify({'error': 'Primero conecta Google Calendar'}), 400
+    if not google_cal.puede_leer():
+        return jsonify({'puede_leer': False, 'disponibles': [], 'elegidos': []})
+    try:
+        if request.method == 'POST':
+            ids = (request.get_json(silent=True) or {}).get('ids')
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 50:
+                return jsonify({'error': 'Elige los calendarios de la lista'}), 400
+            google_cal.elegir_calendarios(ids)
+        disponibles = google_cal.calendarios_disponibles()
+    except (google_cal.GoogleError, requests.RequestException) as error:
+        log.warning('No se pudieron leer los calendarios de Google: %s', error)
+        mensaje = error.mensaje if isinstance(error, google_cal.GoogleError) else 'No se puede contactar con Google'
+        return jsonify({'error': f'No se han podido leer tus calendarios de Google: {mensaje}'}), 502
+    elegidos = [c['cal_id'] for c in db.externos_elegidos(g.usuario['id'])]
+    return jsonify({'puede_leer': True, 'disponibles': disponibles, 'elegidos': elegidos})
 
 
 # --- Google: ida y vuelta ---------------------------------------------------------------------

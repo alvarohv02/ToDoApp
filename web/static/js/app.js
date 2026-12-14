@@ -295,15 +295,31 @@ function crearEtiquetaEvento(evento, alPulsar, dia = evento.fecha) {
   }[evento.repeticion];
   const detalle = [`${EMOJI_CATEGORIA[evento.categoria] || '📌'} ${evento.categoria}: ${evento.titulo}`, horarioEvento(evento), repeticion,
     evento.grupo_id ? `👨‍👩‍👧 Compartido con ${nombreGrupo(evento.grupo_id)}` : '',
-    evento.persona ? `👤 Encargado: ${evento.persona}` : '', 'Pulsa para editar']
+    evento.persona ? `👤 Encargado: ${evento.persona}` : '',
+    evento.externo ? `📅 De tu calendario «${evento.calendario}» de Google. Pulsa para abrirlo allí` : 'Pulsa para editar']
     .filter(Boolean).join('\n');
-  const article = crearChip(`calendar-event categoria-${CLASE_CATEGORIA[evento.categoria] || 'otro'}${continua ? ' is-continua' : ''}`,
+  const article = crearChip(`calendar-event categoria-${CLASE_CATEGORIA[evento.categoria] || 'otro'}${continua ? ' is-continua' : ''}${evento.externo ? ' is-externo' : ''}`,
     hora, evento.titulo, detalle);
+  if (evento.externo && evento.color) {
+    article.style.setProperty('--color-categoria', evento.color);
+  }
   article.addEventListener('click', (clic) => {
     clic.stopPropagation();
     alPulsar(evento);
   });
   return article;
+}
+
+// "Trabajo" -> "📅 Trabajo"; los que ya empiezan por un emoji ("🎂 Cumpleaños de tus contactos"), tal cual
+function nombreCalendarioExterno(nombre) {
+  return /^\p{Extended_Pictographic}/u.test(nombre) ? nombre : `📅 ${nombre}`;
+}
+
+// Los eventos de otros calendarios de Google no se editan aquí: se abren en Google
+function abrirEventoExterno(evento) {
+  if (evento.enlace) {
+    window.open(evento.enlace, '_blank', 'noopener');
+  }
 }
 
 async function renderizarCalendario() {
@@ -427,6 +443,10 @@ async function renderizarCalendario() {
   }
 
   function abrirFormulario(evento) {
+    if (evento && evento.externo) {
+      abrirEventoExterno(evento);
+      return;
+    }
     eventoEditando = evento && evento.id ? evento : null;
     form.reset();
     formError.textContent = '';
@@ -572,6 +592,73 @@ async function renderizarCalendario() {
 
   // --- Calendario ---
 
+  const TIPOS_AGENDA = [
+    ['Clase', 'Clases'], ['Cumpleaños', 'Cumpleaños'], ['Reunión', 'Reuniones'],
+    ['Examen', 'Exámenes'], ['Otro', 'Otros'], ['tarea', 'Tareas']
+  ];
+
+  // --- Qué se ve en el calendario del mes (independiente de los filtros de la agenda) ---
+  // Se guarda lo que se ha ocultado: así lo nuevo (otro calendario de Google, por ejemplo) sale por defecto
+  const CLAVE_OCULTOS_CALENDARIO = 'calendarioOcultos';
+  const contenedorMostrar = calendarRoot.querySelector('[data-calendar-mostrar]');
+  const textoOcultos = calendarRoot.querySelector('[data-calendar-ocultos]');
+  let ocultosCalendario = [];
+  try {
+    const guardados = JSON.parse(window.localStorage.getItem(CLAVE_OCULTOS_CALENDARIO) || '[]');
+    ocultosCalendario = Array.isArray(guardados) ? guardados.filter((x) => typeof x === 'string') : [];
+  } catch (error) {
+    // sin almacenamiento: se ve todo
+  }
+
+  // Los botones de tipo son para los eventos de Mi Notion; los de otros calendarios de Google van solo con el
+  // botón de su calendario (así se pueden ver los cumpleaños de Google sin los de la app, o al revés)
+  function seVeEnCalendario(evento) {
+    return evento.externo
+      ? !ocultosCalendario.includes(`cal:${evento.calendario}`)
+      : !ocultosCalendario.includes(evento.categoria);
+  }
+
+  function alternarEnCalendario(clave) {
+    ocultosCalendario = ocultosCalendario.includes(clave)
+      ? ocultosCalendario.filter((x) => x !== clave) : [...ocultosCalendario, clave];
+    try {
+      window.localStorage.setItem(CLAVE_OCULTOS_CALENDARIO, JSON.stringify(ocultosCalendario));
+    } catch (error) {
+      // no pasa nada si no se puede guardar
+    }
+    render();
+  }
+
+  // Un botón por tipo, las tareas y cada calendario de Google que se esté viendo este mes
+  function pintarBotonesMostrar() {
+    const externos = new Map();
+    state.eventos.filter((e) => e.externo).forEach((e) => externos.set(e.calendario, e.color));
+    const opciones = [
+      ...TIPOS_AGENDA.map(([tipo, etiqueta]) => ({
+        clave: tipo,
+        texto: tipo === 'tarea' ? `☑ ${etiqueta}` : `${EMOJI_CATEGORIA[tipo]} ${etiqueta}`,
+        clase: tipo === 'tarea' ? 'tipo-tarea' : `categoria-${CLASE_CATEGORIA[tipo]}`,
+        titulo: tipo === 'tarea' ? 'Tus tareas con fecha' : `Tus ${etiqueta.toLowerCase()} de Mi Notion (los de Google van con su botón)`
+      })),
+      ...[...externos].map(([nombre, color]) => ({
+        clave: `cal:${nombre}`, texto: nombreCalendarioExterno(nombre), clase: 'tipo-externo', color, titulo: 'Calendario de tu Google'
+      }))
+    ];
+    contenedorMostrar.replaceChildren(...opciones.map((opcion) => {
+      const boton = document.createElement('button');
+      boton.type = 'button';
+      boton.className = `filtro-tipo ${opcion.clase}`;
+      boton.textContent = opcion.texto;
+      boton.title = `${opcion.titulo}. Pulsa para mostrarlo u ocultarlo`;
+      boton.setAttribute('aria-pressed', String(!ocultosCalendario.includes(opcion.clave)));
+      if (opcion.color) {
+        boton.style.setProperty('--color-categoria', opcion.color);
+      }
+      boton.addEventListener('click', () => alternarEnCalendario(opcion.clave));
+      return boton;
+    }));
+  }
+
   function render() {
     const year = state.fechaVista.getFullYear();
     const month = state.fechaVista.getMonth();
@@ -586,7 +673,11 @@ async function renderizarCalendario() {
 
     monthLabel.textContent = obtenerNombreMes(state.fechaVista);
 
-    const tareasDelMes = state.tareas.filter((tarea) => {
+    pintarBotonesMostrar();
+    const tareasVisibles = ocultosCalendario.includes('tarea') ? [] : state.tareas;
+    const eventosVisibles = state.eventos.filter(seVeEnCalendario);
+
+    const tareasDelMes = tareasVisibles.filter((tarea) => {
       if (!tarea.fecha_limite) {
         return false;
       }
@@ -596,8 +687,11 @@ async function renderizarCalendario() {
     });
 
     const nTareas = tareasDelMes.length;
-    const nEventos = state.eventos.length;
+    const nEventos = eventosVisibles.length;
     taskCount.textContent = `${nEventos} evento${nEventos === 1 ? '' : 's'} · ${nTareas} tarea${nTareas === 1 ? '' : 's'}`;
+    const ocultos = state.eventos.length - nEventos
+      + state.tareas.filter((t) => t.fecha_limite && t.fecha_limite.startsWith(`${year}-${String(month + 1).padStart(2, '0')}`)).length - nTareas;
+    textoOcultos.textContent = ocultos ? `${ocultos} oculto${ocultos === 1 ? '' : 's'} este mes` : '';
 
     nombresDias.forEach((dia) => {
       const header = document.createElement('div');
@@ -614,9 +708,9 @@ async function renderizarCalendario() {
 
     for (let day = 1; day <= daysInMonth; day += 1) {
       const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const tareasDelDia = state.tareas.filter((tarea) => tarea.fecha_limite === dateKey);
+      const tareasDelDia = tareasVisibles.filter((tarea) => tarea.fecha_limite === dateKey);
       // Un evento de varios días sale en todos los días que dura
-      const eventosDelDia = state.eventos.filter((evento) => evento.fecha <= dateKey && dateKey <= (evento.fecha_fin || evento.fecha));
+      const eventosDelDia = eventosVisibles.filter((evento) => evento.fecha <= dateKey && dateKey <= (evento.fecha_fin || evento.fecha));
       const dayCell = document.createElement('article');
       dayCell.className = `calendar-day${dateKey === hoyClave ? ' is-today' : ''}`;
       dayCell.title = 'Pulsa para añadir un evento este día';
@@ -681,10 +775,6 @@ async function renderizarCalendario() {
 
   // --- Agenda con filtros ---
 
-  const TIPOS_AGENDA = [
-    ['Clase', 'Clases'], ['Cumpleaños', 'Cumpleaños'], ['Reunión', 'Reuniones'],
-    ['Examen', 'Exámenes'], ['Otro', 'Otros'], ['tarea', 'Tareas']
-  ];
   const FILTROS_INICIALES = {
     texto: '', periodo: 'mes', desde: '', hasta: '', pasados: false, tipos: TIPOS_AGENDA.map(([tipo]) => tipo)
   };
@@ -895,7 +985,8 @@ async function renderizarCalendario() {
         row.addEventListener('click', () => abrirFormulario(evento));
         name.textContent = `${EMOJI_CATEGORIA[evento.categoria] || '📌'} ${evento.titulo}`;
         meta.textContent = `${formatearFecha(evento.fecha)} · ${horarioEvento(evento)}`
-          + (evento.persona ? ` · 👤 ${evento.persona}` : '');
+          + (evento.persona ? ` · 👤 ${evento.persona}` : '')
+          + (evento.externo ? ` · ${nombreCalendarioExterno(evento.calendario)} (Google)` : '');
         if (evento.grupo_id) {
           meta.append(' ', etiquetaGrupo(evento.grupo_id));
         }
@@ -4159,6 +4250,71 @@ function iniciarConexiones() {
   }
 }
 
+// Conexiones → Google: elegir qué otros calendarios de la cuenta se ven (cumpleaños de los contactos…)
+function iniciarCalendariosExternos() {
+  const form = document.querySelector('[data-google-externos-form]');
+  if (!form) {
+    return;
+  }
+  const estado = form.querySelector('[data-google-externos-estado]');
+  const opciones = form.querySelector('[data-google-externos-opciones]');
+  const guardar = form.querySelector('[data-google-externos-guardar]');
+
+  function pintar(datos) {
+    opciones.replaceChildren(...datos.disponibles.map((cal) => {
+      const label = document.createElement('label');
+      label.className = 'google-externo';
+      const casilla = document.createElement('input');
+      casilla.type = 'checkbox';
+      casilla.value = cal.cal_id;
+      casilla.checked = datos.elegidos.includes(cal.cal_id);
+      const muestra = document.createElement('span');
+      muestra.className = 'google-externo-color';
+      muestra.style.background = cal.color || 'var(--gris)';
+      const nombre = document.createElement('span');
+      nombre.textContent = cal.nombre;
+      label.append(casilla, muestra, nombre);
+      return label;
+    }));
+    estado.textContent = datos.disponibles.length > 1 ? '' : 'Tu cuenta de Google no tiene más calendarios que los de Mi Notion.';
+    estado.hidden = !estado.textContent;
+    guardar.hidden = false;
+  }
+
+  async function pedir(opcionesFetch) {
+    const respuesta = await fetch('/api/google/calendarios', opcionesFetch);
+    const datos = await respuesta.json().catch(() => ({}));
+    if (!respuesta.ok) {
+      throw new Error(datos.error || 'No se han podido leer tus calendarios de Google');
+    }
+    return datos;
+  }
+
+  pedir().then(pintar).catch((error) => {
+    estado.textContent = error.message;
+    estado.classList.add('is-error');
+  });
+
+  form.addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    const ids = [...opciones.querySelectorAll('input:checked')].map((casilla) => casilla.value);
+    guardar.disabled = true;
+    estado.hidden = false;
+    estado.classList.remove('is-error');
+    estado.textContent = 'Guardando y trayendo sus eventos…';
+    try {
+      pintar(await pedir({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }));
+      estado.hidden = false;
+      estado.textContent = ids.length ? '✅ Guardado. Ya salen en el calendario, en el inicio y en el bot.' : '✅ Guardado: no se ve ningún otro calendario.';
+    } catch (error) {
+      estado.textContent = error.message;
+      estado.classList.add('is-error');
+    } finally {
+      guardar.disabled = false;
+    }
+  });
+}
+
 function iniciarAplicacion() {
   vigilarSesion();
   iniciarAppInstalable();
@@ -4166,6 +4322,7 @@ function iniciarAplicacion() {
   iniciarNotificaciones();
   iniciarMenciones();
   iniciarConexiones();
+  iniciarCalendariosExternos();
   renderizarInicio();
   renderizarVistaTareas();
   renderizarCalendario();

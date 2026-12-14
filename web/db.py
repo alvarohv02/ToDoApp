@@ -410,6 +410,37 @@ def init_db():
             )
             '''
         )
+        # Otros calendarios de Google que cada uno quiere ver en la app (solo para verlos, no se editan aquí).
+        # cal_id 'cumpleanos' = los cumpleaños de sus contactos
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS google_externos (
+                usuario_id INTEGER NOT NULL,
+                cal_id TEXT NOT NULL,
+                nombre TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (usuario_id, cal_id)
+            )
+            '''
+        )
+        # Sus eventos (con las repeticiones ya expandidas), copiados cada poco desde Google
+        connection.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS eventos_externos (
+                usuario_id INTEGER NOT NULL,
+                cal_id TEXT NOT NULL,
+                uid TEXT NOT NULL,
+                titulo TEXT NOT NULL,
+                fecha TEXT NOT NULL,
+                fecha_fin TEXT NOT NULL DEFAULT '',
+                hora_inicio TEXT NOT NULL DEFAULT '',
+                hora_fin TEXT NOT NULL DEFAULT '',
+                enlace TEXT NOT NULL DEFAULT '',
+                cumple INTEGER NOT NULL DEFAULT 0
+            )
+            '''
+        )
+        connection.execute('CREATE INDEX IF NOT EXISTS idx_eventos_externos ON eventos_externos (usuario_id, fecha)')
         # Códigos de un solo uso para conectar Telegram con un botón (t.me/bot?start=CÓDIGO)
         connection.execute(
             '''
@@ -1568,13 +1599,65 @@ def borrar_vinculo(tipo, local_id):
 
 
 def olvidar_google(usuario_id):
-    """Quita el permiso de Google de un usuario con todo lo de su sincronización (vínculos y calendarios)."""
+    """Quita el permiso de Google de un usuario con todo lo de su sincronización (vínculos, calendarios y los
+    otros calendarios que veía)."""
     with get_db_connection() as connection:
         connection.execute('DELETE FROM google_cuentas WHERE usuario_id = ?', (usuario_id,))
         connection.execute('DELETE FROM google_vinculos WHERE usuario_id = ?', (usuario_id,))
-        connection.execute('DELETE FROM ajustes WHERE clave LIKE ? OR clave LIKE ?',
-                           (f'google_cal:{usuario_id}:%', f'google_sync_token:{usuario_id}:%'))
+        connection.execute('DELETE FROM google_externos WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM eventos_externos WHERE usuario_id = ?', (usuario_id,))
+        connection.execute('DELETE FROM ajustes WHERE clave LIKE ? OR clave LIKE ? OR clave = ?',
+                           (f'google_cal:{usuario_id}:%', f'google_sync_token:{usuario_id}:%',
+                            f'google_permisos:{usuario_id}'))
         connection.commit()
+
+
+# --- Otros calendarios de Google (solo para verlos) --------------------------------------------
+
+def externos_elegidos(usuario_id):
+    """[{cal_id, nombre, color}] que el usuario ha elegido ver."""
+    with get_db_connection() as connection:
+        filas = connection.execute('SELECT cal_id, nombre, color FROM google_externos WHERE usuario_id = ? '
+                                   'ORDER BY nombre COLLATE NOCASE', (usuario_id,)).fetchall()
+    return [dict(f) for f in filas]
+
+
+def elegir_externos(usuario_id, calendarios):
+    """Guarda qué otros calendarios ve (lista de {cal_id, nombre, color}) y olvida los eventos de los que quita."""
+    ids = {c['cal_id'] for c in calendarios}
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM google_externos WHERE usuario_id = ?', (usuario_id,))
+        connection.executemany('INSERT INTO google_externos (usuario_id, cal_id, nombre, color) VALUES (?, ?, ?, ?)',
+                               [(usuario_id, c['cal_id'], c['nombre'], c.get('color', '')) for c in calendarios])
+        antiguos = [f[0] for f in connection.execute(
+            'SELECT DISTINCT cal_id FROM eventos_externos WHERE usuario_id = ?', (usuario_id,)).fetchall()]
+        for cal_id in antiguos:
+            if cal_id not in ids:
+                connection.execute('DELETE FROM eventos_externos WHERE usuario_id = ? AND cal_id = ?', (usuario_id, cal_id))
+        connection.commit()
+
+
+def guardar_eventos_externos(usuario_id, cal_id, lista):
+    """Sustituye los eventos guardados de un calendario externo por los que se acaban de traer."""
+    with get_db_connection() as connection:
+        connection.execute('DELETE FROM eventos_externos WHERE usuario_id = ? AND cal_id = ?', (usuario_id, cal_id))
+        connection.executemany(
+            'INSERT INTO eventos_externos (usuario_id, cal_id, uid, titulo, fecha, fecha_fin, hora_inicio, hora_fin, '
+            'enlace, cumple) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [(usuario_id, cal_id, e['uid'], e['titulo'], e['fecha'], e.get('fecha_fin', ''), e.get('hora_inicio', ''),
+              e.get('hora_fin', ''), e.get('enlace', ''), int(bool(e.get('cumple')))) for e in lista])
+        connection.commit()
+
+
+def eventos_externos_en(usuario_id, desde, hasta):
+    """Los eventos de sus otros calendarios que tocan esos días (también los de varios días que empezaron antes)."""
+    with get_db_connection() as connection:
+        filas = connection.execute(
+            'SELECT e.*, g.nombre AS calendario, g.color FROM eventos_externos e '
+            'JOIN google_externos g ON g.usuario_id = e.usuario_id AND g.cal_id = e.cal_id '
+            "WHERE e.usuario_id = ? AND e.fecha <= ? AND (CASE WHEN e.fecha_fin = '' THEN e.fecha ELSE e.fecha_fin END) >= ?",
+            (usuario_id, hasta, desde)).fetchall()
+    return [dict(f) for f in filas]
 
 
 def guardar_google(usuario_id, client_id, token_cifrado):

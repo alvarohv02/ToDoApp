@@ -107,13 +107,10 @@
     </section>
 
     <section class="card calendar-card">
-        <div class="calendar-legend" aria-label="Leyenda">
-            <span class="legend-item categoria-clase">Clases</span>
-            <span class="legend-item categoria-cumpleanos">Cumpleaños</span>
-            <span class="legend-item categoria-reunion">Reuniones</span>
-            <span class="legend-item categoria-examen">Exámenes</span>
-            <span class="legend-item categoria-otro">Otros</span>
-            <span class="legend-item legend-task">Tareas</span>
+        <div class="calendar-mostrar">
+            <span class="calendar-mostrar-titulo">Mostrar</span>
+            <div class="filtro-tipos" role="group" aria-label="Qué se ve en el calendario" data-calendar-mostrar></div>
+            <span class="filtro-resumen" data-calendar-ocultos></span>
         </div>
         <div class="calendar-grid" data-calendar-grid></div>
     </section>

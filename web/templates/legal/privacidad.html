@@ -17,9 +17,11 @@ explica qué datos maneja y cómo.</p>
     <li>Si conecta su correo: la dirección y la contraseña de aplicación (guardada cifrada). Los correos no
         leídos se consultan para mostrarlos, sin guardarlos.</li>
     <li>Si conecta Google Calendar: los eventos de los calendarios «Mi Notion · …» que la propia aplicación
-        crea en la cuenta de Google del usuario. La aplicación usa el permiso
-        <code>calendar.app.created</code>, que solo da acceso a los calendarios creados por ella;
-        no puede ver ni modificar ningún otro calendario, correo ni dato de la cuenta de Google.</li>
+        crea en la cuenta de Google del usuario, con el permiso <code>calendar.app.created</code>, que solo deja
+        modificar los calendarios creados por ella. Si el usuario lo autoriza, también el permiso
+        <code>calendar.readonly</code>, para leer (sin modificar) la lista de sus calendarios y los eventos de los
+        que elija ver en la aplicación, como los cumpleaños de sus contactos. La aplicación no accede al correo,
+        a los contactos ni a ningún otro dato de la cuenta de Google.</li>
 </ul>
 
 <h2>Para qué se usan</h2>

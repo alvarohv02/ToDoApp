@@ -40,6 +40,8 @@ TOKEN_URL = 'https://oauth2.googleapis.com/token'
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 SCOPE = 'https://www.googleapis.com/auth/calendar.app.created'
+# Para ver (solo leer) los demás calendarios de la cuenta: cumpleaños de los contactos, el principal, compartidos…
+SCOPE_LECTURA = 'https://www.googleapis.com/auth/calendar.readonly'
 ZONA = 'Europe/Madrid'
 # El iPhone colorea cada evento con el color de su calendario (no admite colores por evento),
 # así que hay un calendario por categoría, con el mismo color que en la web.
@@ -147,7 +149,7 @@ def url_para_conectar(redirect_uri, estado_oauth, verificador):
         'client_id': client_id,
         'redirect_uri': redirect_uri,
         'response_type': 'code',
-        'scope': SCOPE,
+        'scope': f'{SCOPE} {SCOPE_LECTURA}',
         'access_type': 'offline',  # para tener un permiso permanente (refresh token)
         'prompt': 'consent',
         'include_granted_scopes': 'true',
@@ -173,9 +175,12 @@ def terminar_conexion(usuario_id, codigo, redirect_uri, verificador):
     if not datos.get('refresh_token'):
         raise GoogleError(400, 'Google no ha dado un permiso permanente. Vuelve a probar.')
     with _cerrojo:
-        # Una cuenta nueva empieza de cero: sus propios calendarios y vínculos
-        db.olvidar_google(usuario_id)
+        # Una cuenta nueva empieza de cero (sus propios calendarios y vínculos); la misma cuenta otra vez (por
+        # ejemplo, para dar el permiso de ver los demás calendarios) sigue con lo que tenía, sin duplicar nada
+        if not _misma_cuenta(usuario_id, datos['access_token']):
+            db.olvidar_google(usuario_id)
         db.guardar_google(usuario_id, client_id, cifrado.cifrar(datos['refresh_token']))
+        db.guardar_ajuste(f'google_permisos:{usuario_id}', datos.get('scope', ''))
         _tokens[usuario_id] = {'valor': datos['access_token'], 'caduca': time.time() + datos.get('expires_in', 3600)}
         _estados.pop(usuario_id, None)
 
@@ -192,6 +197,138 @@ def desconectar(usuario_id):
         db.olvidar_google(usuario_id)
         _tokens.pop(usuario_id, None)
         _estados.pop(usuario_id, None)
+
+
+def _misma_cuenta(usuario_id, access_token):
+    """Si el permiso nuevo es de la misma cuenta de Google que ya tenía: puede abrir sus calendarios «Mi Notion»."""
+    if not db.google_de(usuario_id):
+        return False
+    cal_id = next((db.leer_ajuste(f'google_cal:{usuario_id}:{clave}') for clave in CALENDARIOS
+                   if db.leer_ajuste(f'google_cal:{usuario_id}:{clave}')), None)
+    if not cal_id:
+        return False
+    try:
+        r = requests.get(f'{API}/calendars/{quote(cal_id)}', timeout=15,
+                         headers={'Authorization': f'Bearer {access_token}'})
+    except requests.RequestException:
+        return True  # sin poder comprobarlo, mejor no borrar nada
+    return r.ok
+
+
+def puede_leer(usuario_id=None):
+    """Si el usuario ha dado permiso para ver sus demás calendarios (las conexiones antiguas no lo tienen)."""
+    usuario_id = usuario_id or db.dueno_google()
+    return SCOPE_LECTURA in (db.leer_ajuste(f'google_permisos:{usuario_id}') or '').split()
+
+
+# --- Otros calendarios de la cuenta, solo para verlos -------------------------------------
+
+CUMPLES = 'cumpleanos'  # pseudocalendario: los cumpleaños de los contactos (en el calendario principal)
+NOMBRE_CUMPLES = '🎂 Cumpleaños de tus contactos'
+# El calendario antiguo de cumpleaños de los contactos; si la cuenta aún lo tiene, se lee ese
+_SUFIJO_CONTACTOS = '#contacts@group.v.calendar.google.com'
+DIAS_ATRAS, DIAS_ADELANTE = 62, 400
+MINUTOS_EXTERNOS = 15  # cada cuánto se vuelven a traer sus eventos
+_traidos = {}          # usuario -> instante de la última vez
+
+
+def calendarios_disponibles():
+    """Los calendarios de la cuenta del usuario actual que puede elegir ver: [{cal_id, nombre, color}].
+
+    Sin los «Mi Notion · …» (esos ya se sincronizan) y con los cumpleaños de los contactos el primero.
+    """
+    propios = {db.leer_ajuste(f'google_cal:{db.dueno_google()}:{clave}') for clave in CALENDARIOS}
+    lista, pagina = [], None
+    while True:
+        respuesta = _peticion('GET', '/users/me/calendarList', params={'maxResults': 250, 'pageToken': pagina}
+                              if pagina else {'maxResults': 250})
+        for cal in respuesta.get('items', []):
+            if cal['id'] in propios or cal['id'].endswith(_SUFIJO_CONTACTOS):
+                continue
+            nombre = 'Calendario principal' if cal.get('primary') else (cal.get('summaryOverride') or cal.get('summary') or cal['id'])
+            lista.append({'cal_id': cal['id'], 'nombre': nombre, 'color': cal.get('backgroundColor', ''),
+                          'principal': bool(cal.get('primary'))})
+        pagina = respuesta.get('nextPageToken')
+        if not pagina:
+            break
+    lista.sort(key=lambda c: (not c['principal'], c['nombre'].lower()))
+    return [{'cal_id': CUMPLES, 'nombre': NOMBRE_CUMPLES, 'color': '#d6409f', 'principal': False}] + lista
+
+
+def elegir_calendarios(ids):
+    """Guarda qué calendarios quiere ver el usuario actual (de los disponibles) y los trae ya."""
+    disponibles = {c['cal_id']: c for c in calendarios_disponibles()}
+    elegidos = [disponibles[i] for i in ids if i in disponibles]
+    db.elegir_externos(db.dueno_google(), elegidos)
+    _traidos.pop(db.dueno_google(), None)
+    traer_externos()
+    return elegidos
+
+
+def _leer_externo(item, cumple):
+    """Evento de Google -> lo que se guarda para verlo, o None si está cancelado."""
+    if item.get('status') == 'cancelled' or 'start' not in item:
+        return None
+    fecha, hora_inicio = _local(item['start'])
+    fecha_fin, hora_fin = _local(item.get('end', item['start']))
+    if not hora_inicio:
+        # Todo el día: en Google el final es el día siguiente al último
+        ultimo = date.fromisoformat(fecha_fin) - timedelta(days=1) if fecha_fin else date.fromisoformat(fecha)
+        fecha_fin, hora_fin = (ultimo.isoformat() if ultimo > date.fromisoformat(fecha) else ''), ''
+    elif fecha_fin == fecha:
+        fecha_fin = ''
+    return {'uid': item.get('id', ''), 'titulo': (item.get('summary') or '(sin título)').strip()[:200],
+            'fecha': fecha, 'fecha_fin': fecha_fin, 'hora_inicio': hora_inicio, 'hora_fin': hora_fin,
+            'enlace': item.get('htmlLink', ''), 'cumple': cumple}
+
+
+def _eventos_de(cal_id, sin_cumples):
+    """Los eventos de un calendario (o de los cumpleaños) en la ventana que se guarda, ya expandidos."""
+    hoy = date.today()
+    params = {'singleEvents': 'true', 'orderBy': 'startTime', 'maxResults': 2500,
+              'timeMin': f'{hoy - timedelta(days=DIAS_ATRAS)}T00:00:00Z',
+              'timeMax': f'{hoy + timedelta(days=DIAS_ADELANTE)}T00:00:00Z'}
+    cumple = cal_id == CUMPLES
+    if cumple:
+        # Si la cuenta aún tiene el calendario antiguo de cumpleaños, ese; si no, los del principal
+        antiguo = next((c['id'] for c in _peticion('GET', '/users/me/calendarList').get('items', [])
+                        if c['id'].endswith(_SUFIJO_CONTACTOS)), None)
+        ruta = antiguo or 'primary'
+        if not antiguo:
+            params['eventTypes'] = 'birthday'
+    else:
+        ruta = cal_id
+    lista, pagina = [], None
+    while True:
+        respuesta = _peticion('GET', f'/calendars/{quote(ruta)}/events',
+                              params={**params, **({'pageToken': pagina} if pagina else {})})
+        for item in respuesta.get('items', []):
+            if sin_cumples and not cumple and item.get('eventType') == 'birthday':
+                continue  # ya salen con los cumpleaños: no repetirlos
+            leido = _leer_externo(item, cumple)
+            if leido:
+                lista.append(leido)
+        pagina = respuesta.get('nextPageToken')
+        if not pagina:
+            return lista
+
+
+def traer_externos(forzar=False):
+    """Trae los eventos de los otros calendarios que ve el usuario actual (como mucho cada MINUTOS_EXTERNOS)."""
+    usuario_id = db.dueno_google()
+    elegidos = db.externos_elegidos(usuario_id)
+    if not elegidos or not puede_leer(usuario_id):
+        return
+    if not forzar and time.time() - _traidos.get(usuario_id, 0) < MINUTOS_EXTERNOS * 60:
+        return
+    sin_cumples = any(c['cal_id'] == CUMPLES for c in elegidos)
+    for cal in elegidos:
+        try:
+            db.guardar_eventos_externos(usuario_id, cal['cal_id'], _eventos_de(cal['cal_id'], sin_cumples))
+        except GoogleError as error:
+            # Un calendario que ya no existe o se ha dejado de compartir: los demás siguen
+            log.warning('No se pudo leer el calendario de Google «%s»: %s', cal['nombre'], error)
+    _traidos[usuario_id] = time.time()
 
 
 # --- Peticiones a Google ---------------------------------------------------------------
@@ -696,6 +833,11 @@ def _sincronizar():
                 if token:
                     db.guardar_ajuste(f'google_sync_token:{db.dueno_google()}:{clave}', token)
             estado.update(ultima=datetime.now().isoformat(timespec='seconds'), error=None)
+            # Los otros calendarios que ve (cumpleaños…): si fallan, la sincronización sigue valiendo
+            try:
+                traer_externos()
+            except (GoogleError, requests.RequestException) as error:
+                log.warning('No se pudieron traer los otros calendarios de Google: %s', error)
         except (GoogleError, requests.RequestException) as error:
             estado['error'] = error.mensaje if isinstance(error, GoogleError) else 'No se pudo conectar con Google'
             log.warning('Error sincronizando con Google Calendar: %s', error)
