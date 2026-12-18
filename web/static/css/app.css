@@ -4627,3 +4627,93 @@ html.cargando-datos .carga-datos {
 .filtro-tipo.tipo-externo {
     border-style: dashed;
 }
+
+/* ---------- Tareas: filtros y orden ---------- */
+.tareas-herramientas {
+    display: grid;
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+}
+
+.tareas-barra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.tareas-buscar.input {
+    flex: 0 1 16rem;
+    width: auto;
+    padding: 0.4rem 0.75rem;
+}
+
+.tareas-resumen {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.tareas-filtros {
+    display: grid;
+    gap: 0.6rem;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-elevado);
+}
+
+.tareas-filtro-titulo {
+    flex: 0 0 6.5rem;
+}
+
+.orden-chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.orden-boton {
+    min-width: 1.9rem;
+    padding: 0.35rem 0.5rem;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.orden-boton:hover {
+    color: var(--text);
+}
+
+.orden-numero {
+    opacity: 0.7;
+}
+
+.orden-anadir.input {
+    width: auto;
+    max-width: 100%;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.85rem;
+}
+
+@media (max-width: 700px) {
+    .tareas-buscar.input {
+        flex: 1 1 100%;
+    }
+
+    .tareas-filtro-titulo {
+        flex-basis: 100%;
+    }
+
+    .orden-anadir.input {
+        font-size: 16px;  /* con menos, iOS hace zoom al tocarlo */
+    }
+}

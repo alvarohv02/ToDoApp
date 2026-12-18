@@ -30,15 +30,15 @@
     <nav class="carpetas" aria-label="Grupos y carpetas">
         <div v-if="gruposFiltro.length" class="carpetas-lista grupos-filtro" role="group" aria-label="Filtrar por grupo">
             <span class="filtro-etiqueta">Grupo</span>
-            <button type="button" class="carpeta-chip" :class="{ activa: filtroGrupo === 'todos' }" @click="filtroGrupo = 'todos'">
-                Todos <span class="carpeta-cuenta" v-text="contarGrupo('todos')"></span>
+            <button type="button" class="carpeta-chip" :class="{ activa: !gruposElegidos.length }" :aria-pressed="!gruposElegidos.length" @click="gruposElegidos = []">
+                Todos <span class="carpeta-cuenta" v-text="contarGrupo(null)"></span>
             </button>
-            <button type="button" class="carpeta-chip" :class="{ activa: filtroGrupo === 'personal' }" @click="filtroGrupo = 'personal'"
+            <button type="button" class="carpeta-chip" :class="{ activa: gruposElegidos.includes('personal') }" :aria-pressed="gruposElegidos.includes('personal')" @click="alternarGrupo('personal')"
                     title="Tareas que no son de ningún grupo">
                 🙋 Personales <span class="carpeta-cuenta" v-text="contarGrupo('personal')"></span>
             </button>
             <button type="button" class="carpeta-chip" v-for="grupo in gruposFiltro" :key="grupo.id"
-                    :class="{ activa: filtroGrupo === grupo.id }" @click="filtroGrupo = grupo.id">
+                    :class="{ activa: gruposElegidos.includes(grupo.id) }" :aria-pressed="gruposElegidos.includes(grupo.id)" @click="alternarGrupo(grupo.id)">
                 👨‍👩‍👧 <span class="carpeta-nombre" v-text="grupo.nombre"></span>
                 <span v-if="grupo.solo_mias" class="carpeta-de-grupo" title="Solo ves tus tareas de este grupo (salvo en las carpetas en las que elijas otra cosa)">👤</span>
                 <span class="carpeta-cuenta" v-text="contarGrupo(grupo.id)"></span>
@@ -46,18 +46,18 @@
         </div>
         <div class="carpetas-lista">
             <span v-if="gruposFiltro.length" class="filtro-etiqueta">Carpeta</span>
-            <button type="button" class="carpeta-chip" :class="{ activa: filtroCarpeta === 'todas' }" @click="filtroCarpeta = 'todas'">
-                Todas <span class="carpeta-cuenta" v-text="contarEn('todas')"></span>
+            <button type="button" class="carpeta-chip" :class="{ activa: !carpetasElegidas.length }" :aria-pressed="!carpetasElegidas.length" @click="carpetasElegidas = []">
+                Todas <span class="carpeta-cuenta" v-text="contarEn(null)"></span>
             </button>
             <button type="button" class="carpeta-chip" v-for="carpeta in carpetasVisibles" :key="carpeta.id"
-                    :class="{ activa: filtroCarpeta === carpeta.id }" @click="filtroCarpeta = carpeta.id"
+                    :class="{ activa: carpetasElegidas.includes(carpeta.id) }" :aria-pressed="carpetasElegidas.includes(carpeta.id)" @click="alternarCarpeta(carpeta.id)"
                     :title="carpeta.grupo_id ? 'Carpeta compartida con ' + nombreGrupo(carpeta.grupo_id) : 'Carpeta solo tuya'">
                 📁 <span class="carpeta-nombre" v-text="carpeta.nombre"></span>
                 <span v-if="carpeta.grupo_id" class="carpeta-de-grupo" :title="'Compartida con ' + nombreGrupo(carpeta.grupo_id)">👨‍👩‍👧</span>
                 <span v-if="soloMiasEn(carpeta)" class="carpeta-de-grupo" title="Solo ves tus tareas">👤</span>
                 <span class="carpeta-cuenta" v-text="contarEn(carpeta.id)"></span>
             </button>
-            <button type="button" class="carpeta-chip" v-if="carpetasVisibles.length" :class="{ activa: filtroCarpeta === 'sin' }" @click="filtroCarpeta = 'sin'">
+            <button type="button" class="carpeta-chip" v-if="carpetasVisibles.length" :class="{ activa: carpetasElegidas.includes('sin') }" :aria-pressed="carpetasElegidas.includes('sin')" @click="alternarCarpeta('sin')">
                 Sin carpeta <span class="carpeta-cuenta" v-text="contarEn('sin')"></span>
             </button>
             <form v-if="creandoCarpeta" class="carpeta-nueva" @submit.prevent="crearCarpeta">
@@ -106,6 +106,48 @@
         <p v-if="tareasOcultas" class="carpetas-ocultas"
            v-text="tareasOcultas === 1 ? '1 tarea de otra persona no se muestra' : tareasOcultas + ' tareas de otras personas no se muestran'"></p>
     </nav>
+
+    <section class="tareas-herramientas" aria-label="Filtrar y ordenar">
+        <div class="tareas-barra">
+            <input type="search" class="input tareas-buscar" v-model="busqueda" placeholder="🔍 Buscar…" aria-label="Buscar tareas">
+            <button type="button" class="carpeta-chip" :class="{ activa: numeroFiltros }" :aria-expanded="mostrarFiltros"
+                    data-abrir-filtros @click="mostrarFiltros = !mostrarFiltros">
+                Filtros <span v-if="numeroFiltros" class="carpeta-cuenta" v-text="numeroFiltros"></span> {{ mostrarFiltros ? '▴' : '▾' }}
+            </button>
+            <template v-if="hayFiltros">
+                <span class="tareas-resumen" role="status">{{ tareasVisibles.length }} de {{ tareasDeAqui.length }}</span>
+                <button type="button" class="enlace-accion" @click="limpiarFiltros">Quitar filtros</button>
+            </template>
+        </div>
+        <div v-if="mostrarFiltros" class="tareas-filtros">
+            <div v-for="grupo in gruposDeFiltros" :key="grupo.campo" class="carpetas-lista" role="group" :aria-label="'Filtrar por ' + grupo.titulo.toLowerCase()">
+                <span class="filtro-etiqueta tareas-filtro-titulo" v-text="grupo.titulo"></span>
+                <button v-for="opcion in grupo.opciones" :key="opcion.valor" type="button" class="carpeta-chip"
+                        :class="{ activa: filtros[grupo.campo].includes(opcion.valor) }" :aria-pressed="filtros[grupo.campo].includes(opcion.valor)"
+                        @click="alternarFiltro(grupo.campo, opcion.valor)">
+                    <span class="carpeta-nombre" v-text="opcion.texto"></span> <span class="carpeta-cuenta" v-text="opcion.cuenta"></span>
+                </button>
+            </div>
+        </div>
+        <div class="tareas-barra" role="group" aria-label="Ordenar tareas">
+            <span class="filtro-etiqueta">Ordenar</span>
+            <span v-for="(orden, i) in ordenes" :key="orden.campo" class="orden-chip">
+                <button v-if="i" type="button" class="orden-boton" @click="adelantarOrden(i)"
+                        :title="'Dar más prioridad a ' + nombreCampo(orden.campo)" :aria-label="'Dar más prioridad a ' + nombreCampo(orden.campo)">‹</button>
+                <button type="button" class="orden-boton orden-nombre" @click="girarOrden(orden)" :title="descripcionOrden(orden) + '. Pulsa para invertirlo'">
+                    <span v-if="ordenes.length > 1" class="orden-numero" v-text="i + 1 + '.'"></span>
+                    {{ nombreCampo(orden.campo) }} {{ orden.sentido === 'asc' ? '▲' : '▼' }}
+                </button>
+                <button type="button" class="orden-boton" @click="quitarOrden(orden.campo)"
+                        title="Quitar" :aria-label="'Dejar de ordenar por ' + nombreCampo(orden.campo)">✕</button>
+            </span>
+            <select v-if="camposSinOrden.length" class="input orden-anadir" @change="anadirOrden($event)" aria-label="Añadir un orden">
+                <option value="" v-text="ordenes.length ? '+ Y después por…' : 'Elegir orden…'"></option>
+                <option v-for="[campo, texto] in camposSinOrden" :key="campo" :value="campo" v-text="texto"></option>
+            </select>
+            <button v-if="ordenes.length > 1" type="button" class="enlace-accion" @click="ordenes = []">Quitar orden</button>
+        </div>
+    </section>
 
     <section class="stats stats-compact" aria-label="Resumen de tareas">
         <div class="stat">
@@ -199,7 +241,7 @@
                 <span class="column-count">{{ tareasVisibles.filter(t => t.status === estado).length }}</span>
             </header>
             <div class="column-list">
-            <article class="task" v-for="(tarea, i) in tareasVisibles.filter(t => t.status === estado)"
+            <article class="task" v-for="(tarea, i) in tareasOrdenadas.filter(t => t.status === estado)"
                      :key="tarea.id || tarea.nombre || i"
                      draggable="true" @dragstart="dragStart(tarea)" @dragend="dragEnd"
                      tabindex="0" title="Pulsa para modificar · arrastra para cambiar de estado"
@@ -222,7 +264,8 @@
                     <button type="button" class="icon-btn delete" title="Borrar tarea" @click.stop="eliminarTarea(tarea)">✕</button>
                 </div>
             </article>
-            <p v-if="!tareasVisibles.some(t => t.status === estado)" class="column-empty">Suelta aquí una tarea</p>
+            <p v-if="!tareasVisibles.some(t => t.status === estado)" class="column-empty"
+               v-text="tareasDeAqui.some(t => t.status === estado) ? 'Nada con estos filtros' : 'Suelta aquí una tarea'"></p>
             </div>
         </section>
     </div>
@@ -243,9 +286,9 @@
         <table>
             <thead>
                 <tr>
-                    <th v-for="[campo, texto] in [['nombre', 'Nombre'], ['importancia', 'Importancia'], ['status', 'Estado'], ['fecha', 'Creada'], ['fecha_limite', 'Fecha límite'], ['persona', 'Persona']]"
+                    <th v-for="[campo, texto] in camposOrden"
                         :key="campo" :aria-sort="ariaOrden(campo)">
-                        <button type="button" class="th-orden" :class="{ 'is-activo': orden.campo === campo }"
+                        <button type="button" class="th-orden" :class="{ 'is-activo': ordenDe(campo) }"
                                 @click="ordenarPor(campo)" :title="tituloOrden(campo)">
                             {{ texto }} <span class="orden-flecha" v-text="flechaOrden(campo)"></span>
                         </button>
@@ -280,7 +323,7 @@
                     <td colspan="7" class="empty-state">No hay tareas todavía. Pulsa «+ Nueva tarea» o pídeselo al bot.</td>
                 </tr>
                 <tr v-else-if="!tareasVisibles.length">
-                    <td colspan="7" class="empty-state" v-text="tareasOcultas ? 'No tienes tareas asignadas aquí.' : 'No hay tareas en esta carpeta.'"></td>
+                    <td colspan="7" class="empty-state" v-text="tareasDeAqui.length ? 'Ninguna tarea coincide con los filtros.' : (tareasOcultas ? 'No tienes tareas asignadas aquí.' : 'No hay tareas aquí.')"></td>
                 </tr>
             </tbody>
         </table>

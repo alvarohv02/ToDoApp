@@ -1079,9 +1079,13 @@ async function renderizarCalendario() {
   render();
 }
 
-// --- Orden de la tabla de tareas ---
+// --- Orden de las tareas (tablero y tabla): varios criterios, del más al menos prioritario ---
 
 const CLAVE_ORDEN_TABLA = 'ordenTablaTareas';
+const CAMPOS_ORDEN = [
+  ['nombre', 'Nombre'], ['importancia', 'Importancia'], ['status', 'Estado'], ['fecha', 'Creada'],
+  ['fecha_limite', 'Fecha límite'], ['persona', 'Persona']
+];
 const RANGO_IMPORTANCIA = { Alta: 0, Media: 1, Baja: 2 };
 const RANGO_STATUS = { 'Sin Empezar': 0, 'En Curso': 1, Terminado: 2 };
 const DESCRIPCION_ORDEN = {
@@ -1095,67 +1099,74 @@ const DESCRIPCION_ORDEN = {
 
 function leerOrdenTabla() {
   try {
-    const guardado = JSON.parse(window.localStorage.getItem(CLAVE_ORDEN_TABLA) || 'null');
-    if (guardado && guardado.campo in DESCRIPCION_ORDEN && ['asc', 'desc'].includes(guardado.sentido)) {
-      return guardado;
-    }
+    const guardado = JSON.parse(window.localStorage.getItem(CLAVE_ORDEN_TABLA) || '[]');
+    const lista = Array.isArray(guardado) ? guardado : [guardado];  // antes se guardaba un solo criterio
+    return lista.filter((o, i) => o && Object.hasOwn(DESCRIPCION_ORDEN, o.campo) && ['asc', 'desc'].includes(o.sentido)
+      && lista.findIndex((otro) => otro && otro.campo === o.campo) === i);
   } catch (error) {
-    // sin almacenamiento: orden por defecto
+    return [];  // sin almacenamiento: orden por defecto
   }
-  return { campo: '', sentido: 'asc' };
 }
 
 // --- Carpetas de tareas ("Universidad", "Casa"...) ------------------------------------------
-// Filtro elegido: 'todas', 'sin' (sin carpeta) o el id de una carpeta. Se recuerda en este navegador.
+// Filtros elegidos, que se recuerdan en este navegador. Vacío = todas; si no, ids de carpeta y/o 'sin' (sin carpeta)
 const CLAVE_FILTRO_CARPETA = 'filtroCarpeta';
-
-function leerFiltroCarpeta() {
-  try {
-    const guardado = window.localStorage.getItem(CLAVE_FILTRO_CARPETA);
-    if (guardado === 'sin') {
-      return 'sin';
-    }
-    if (/^\d+$/.test(guardado || '')) {
-      return Number(guardado);
-    }
-  } catch (error) {
-    // sin almacenamiento: todas
-  }
-  return 'todas';
-}
-
-function guardarFiltroCarpeta(filtro) {
-  try {
-    window.localStorage.setItem(CLAVE_FILTRO_CARPETA, String(filtro));
-  } catch (error) {
-    // no pasa nada si no se puede guardar
-  }
-}
-
-// Filtro por grupo: 'todos', 'personal' (las que no son de ningún grupo) o el id de un grupo
+// Lo mismo por grupo: ids de grupo y/o 'personal' (las que no son de ningún grupo)
 const CLAVE_FILTRO_GRUPO = 'filtroGrupo';
+// El resto de filtros: en cada uno se pueden marcar varios valores
+const CLAVE_FILTROS_TAREAS = 'filtrosTareas';
+const FILTROS_TAREAS = ['importancia', 'status', 'fecha', 'persona'];
+const OPCIONES_FECHA = [
+  ['atrasadas', 'Atrasadas'], ['hoy', 'Hoy'], ['semana', 'Próximos 7 días'], ['despues', 'Más adelante'], ['sin', 'Sin fecha']
+];
 
-function leerFiltroGrupo() {
+// "3,sin" -> [3, 'sin']
+function leerFiltroLista(clave, especial) {
   try {
-    const guardado = window.localStorage.getItem(CLAVE_FILTRO_GRUPO);
-    if (guardado === 'personal') {
-      return 'personal';
-    }
-    if (/^\d+$/.test(guardado || '')) {
-      return Number(guardado);
-    }
+    return (window.localStorage.getItem(clave) || '').split(',')
+      .filter((x) => x === especial || /^\d+$/.test(x)).map((x) => (x === especial ? x : Number(x)));
   } catch (error) {
-    // sin almacenamiento: todos
+    return [];  // sin almacenamiento: todas
   }
-  return 'todos';
 }
 
-function guardarFiltroGrupo(filtro) {
+function guardarEnNavegador(clave, valor) {
   try {
-    window.localStorage.setItem(CLAVE_FILTRO_GRUPO, String(filtro));
+    window.localStorage.setItem(clave, valor);
   } catch (error) {
     // no pasa nada si no se puede guardar
   }
+}
+
+function leerFiltrosTareas() {
+  let guardados = null;
+  try {
+    guardados = JSON.parse(window.localStorage.getItem(CLAVE_FILTROS_TAREAS) || 'null');
+  } catch (error) {
+    // sin almacenamiento: sin filtros
+  }
+  return Object.fromEntries(FILTROS_TAREAS.map((campo) => {
+    const valores = guardados && guardados[campo];
+    return [campo, Array.isArray(valores) ? valores.filter((v) => typeof v === 'string') : []];
+  }));
+}
+
+// En cuál de OPCIONES_FECHA cae la tarea ('' si ya pasó y está terminada)
+function tramoFecha(tarea, hoy) {
+  if (!tarea.fecha_limite) {
+    return 'sin';
+  }
+  if (tarea.fecha_limite < hoy) {
+    return tarea.status === 'Terminado' ? '' : 'atrasadas';
+  }
+  if (tarea.fecha_limite === hoy) {
+    return 'hoy';
+  }
+  return tarea.fecha_limite <= sumarDiasClave(hoy, 7) ? 'semana' : 'despues';
+}
+
+function textoBusqueda(texto) {
+  return (texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
 async function peticionCarpeta(url, opciones = {}) {
@@ -1170,14 +1181,6 @@ async function peticionCarpeta(url, opciones = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-function guardarOrdenTabla(orden) {
-  try {
-    window.localStorage.setItem(CLAVE_ORDEN_TABLA, JSON.stringify(orden));
-  } catch (error) {
-    // no pasa nada si no se puede guardar
-  }
-}
-
 // "20/10/2026" -> "2026-10-20" para poder comparar fechas de creación
 function fechaComparable(fecha) {
   const partes = (fecha || '').split(/[/.-]/);
@@ -1188,43 +1191,56 @@ function fechaComparable(fecha) {
   return `${anio.padStart(4, '0')}-${mes.padStart(2, '0')}-${dia.padStart(2, '0')}`;
 }
 
-function clavesOrden(tarea, campo) {
+function claveOrden(tarea, campo) {
   switch (campo) {
     case 'importancia':
-      return [RANGO_IMPORTANCIA[tarea.importancia] ?? 9];
+      return RANGO_IMPORTANCIA[tarea.importancia] ?? 9;
     case 'status':
-      return [RANGO_STATUS[tarea.status] ?? 9];
+      return RANGO_STATUS[tarea.status] ?? 9;
     case 'fecha':
-      return [fechaComparable(tarea.fecha)];
+      return fechaComparable(tarea.fecha);
     case 'fecha_limite':
-      return [tarea.fecha_limite, tarea.hora_limite || '99:99'];
+      return tarea.fecha_limite;  // la hora desempata al final (ver compararTareas)
     case 'persona':
-      return [tarea.persona === 'Sin asignar' ? '' : tarea.persona];
+      return tarea.persona === 'Sin asignar' ? '' : tarea.persona;
     default:
-      return [tarea.nombre];
+      return tarea.nombre;
   }
 }
 
-function compararTareas(a, b, campo, sentido) {
-  const claveA = clavesOrden(a, campo);
-  const claveB = clavesOrden(b, campo);
+function compararCampo(a, b, { campo, sentido }) {
+  const claveA = claveOrden(a, campo);
+  const claveB = claveOrden(b, campo);
   // Lo que no tiene valor (sin fecha, sin asignar...) va siempre al final, se ordene como se ordene
-  const vacioA = claveA[0] === '' || claveA[0] === undefined;
-  const vacioB = claveB[0] === '' || claveB[0] === undefined;
-  if (vacioA !== vacioB) {
-    return vacioA ? 1 : -1;
+  const vacioA = claveA === '' || claveA === undefined;
+  const vacioB = claveB === '' || claveB === undefined;
+  if (vacioA || vacioB) {
+    return Number(vacioA) - Number(vacioB);
   }
-  let resultado = 0;
-  for (let i = 0; i < claveA.length && resultado === 0; i += 1) {
-    resultado = typeof claveA[i] === 'number'
-      ? claveA[i] - claveB[i]
-      : String(claveA[i]).localeCompare(String(claveB[i]), 'es', { sensitivity: 'base', numeric: true });
-  }
-  if (resultado === 0) {
-    resultado = a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' });  // desempate estable
-    return resultado;
-  }
+  const resultado = typeof claveA === 'number'
+    ? claveA - claveB
+    : String(claveA).localeCompare(String(claveB), 'es', { sensitivity: 'base', numeric: true });
   return sentido === 'desc' ? -resultado : resultado;
+}
+
+// Manda el primer criterio; si empatan, el siguiente... Al final, la hora (si se ordena por fecha límite: así
+// «fecha y luego importancia» compara la importancia dentro del mismo día) y el nombre
+function compararTareas(a, b, ordenes) {
+  for (const orden of ordenes) {
+    const resultado = compararCampo(a, b, orden);
+    if (resultado) {
+      return resultado;
+    }
+  }
+  const porFecha = ordenes.find((o) => o.campo === 'fecha_limite');
+  if (porFecha && a.hora_limite !== b.hora_limite) {
+    if (!a.hora_limite || !b.hora_limite) {
+      return a.hora_limite ? -1 : 1;
+    }
+    const resultado = a.hora_limite.localeCompare(b.hora_limite);
+    return porFecha.sentido === 'desc' ? -resultado : resultado;
+  }
+  return a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' });
 }
 
 function renderizarVistaTareas() {
@@ -1249,8 +1265,11 @@ function renderizarVistaTareas() {
         nuevaTarea: { nombre: '', importancia: '', fecha_limite: '', hora_limite: '', persona: '', grupo_id: null, carpeta_id: null, visible_para: [] },
         grupos: [],
         carpetas: [],
-        filtroCarpeta: leerFiltroCarpeta(),
-        filtroGrupo: leerFiltroGrupo(),
+        carpetasElegidas: leerFiltroLista(CLAVE_FILTRO_CARPETA, 'sin'),
+        gruposElegidos: leerFiltroLista(CLAVE_FILTRO_GRUPO, 'personal'),
+        filtros: leerFiltrosTareas(),
+        busqueda: '',
+        mostrarFiltros: false,
         creandoCarpeta: false,
         nombreCarpetaNueva: '',
         grupoCarpetaNueva: null,
@@ -1258,15 +1277,78 @@ function renderizarVistaTareas() {
         cargando: true,
         errorCarga: '',
         avisoOk: '',
-        orden: leerOrdenTabla(),
+        ordenes: leerOrdenTabla(),
+        camposOrden: CAMPOS_ORDEN,
         personaDefecto: PERSONA_DEFECTO
       };
     },
 
     computed: {
-      // Las tareas del grupo y la carpeta elegidos (o todas)
+      // Con una sola carpeta elegida, su id (o 'sin'); con ninguna, 'todas'; con varias, 'varias'
+      filtroCarpeta: {
+        get() {
+          return this.carpetasElegidas.length > 1 ? 'varias' : (this.carpetasElegidas[0] ?? 'todas');
+        },
+        set(filtro) {
+          this.carpetasElegidas = filtro === 'todas' ? [] : [filtro];
+        }
+      },
+
+      filtroGrupo() {
+        return this.gruposElegidos.length > 1 ? 'varios' : (this.gruposElegidos[0] ?? 'todos');
+      },
+
+      // Las de los grupos y carpetas elegidos, sin contar el resto de filtros
+      tareasDeAqui() {
+        return this.tareas.filter((t) => this.enGrupos(t) && this.enCarpetas(t) && !this.ocultaPorPreferencia(t));
+      },
+
+      // Lo que se ve: en cada filtro vale cualquiera de sus valores marcados, y hay que cumplir todos los filtros
       tareasVisibles() {
-        return this.tareas.filter((tarea) => this.enGrupo(tarea, this.filtroGrupo) && this.enFiltro(tarea, this.filtroCarpeta));
+        return this.tareasDeAqui.filter((t) => this.pasaFiltros(t));
+      },
+
+      // Personas por las que se puede filtrar, una vez cada una; primero las ya elegidas, para conservar su nombre
+      nombresPersonas() {
+        const personas = new Map();
+        [...this.filtros.persona, ...this.tareas.flatMap((t) => this.personasDe(t))].forEach((p) => {
+          const clave = textoBusqueda(p);
+          if (!personas.has(clave)) {
+            personas.set(clave, p);
+          }
+        });
+        return [...personas.values()].sort((a, b) => (a === 'Sin asignar') - (b === 'Sin asignar') || a.localeCompare(b, 'es'));
+      },
+
+      // Los filtros con sus opciones y cuántas tareas daría cada una con los demás filtros puestos
+      gruposDeFiltros() {
+        return [
+          ['importancia', 'Importancia', ['Alta', 'Media', 'Baja'].map((x) => [x, x])],
+          ['status', 'Estado', [['Sin Empezar', 'Sin empezar'], ['En Curso', 'En curso'], ['Terminado', 'Terminadas']]],
+          ['fecha', 'Fecha límite', OPCIONES_FECHA],
+          ['persona', 'Persona', this.nombresPersonas.map((x) => [x, x])]
+        ].map(([campo, titulo, opciones]) => {
+          const base = this.tareasDeAqui.filter((t) => this.pasaFiltros(t, campo));
+          return {
+            campo,
+            titulo,
+            opciones: opciones.map(([valor, texto]) => ({
+              valor, texto, cuenta: base.filter((t) => this.valoresFiltro(t, campo).includes(valor)).length
+            }))
+          };
+        });
+      },
+
+      numeroFiltros() {
+        return FILTROS_TAREAS.reduce((total, campo) => total + this.filtros[campo].length, 0);
+      },
+
+      hayFiltros() {
+        return Boolean(this.numeroFiltros || this.busqueda.trim());
+      },
+
+      camposSinOrden() {
+        return CAMPOS_ORDEN.filter(([campo]) => !this.ordenes.some((o) => o.campo === campo));
       },
 
       // Grupos por los que se puede filtrar: los que comparten tareas y los de las tareas que se ven
@@ -1280,21 +1362,18 @@ function renderizarVistaTareas() {
         return grupos.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
       },
 
-      // Las carpetas del grupo elegido (con «Personales», las que no son de ningún grupo)
+      // Las carpetas de los grupos elegidos (con «Personales», las que no son de ningún grupo)
       carpetasVisibles() {
-        if (this.filtroGrupo === 'todos') {
+        if (!this.gruposElegidos.length) {
           return this.carpetas;
         }
-        return this.carpetas.filter((c) => (this.filtroGrupo === 'personal' ? !c.grupo_id : c.grupo_id === this.filtroGrupo));
+        return this.carpetas.filter((c) => this.gruposElegidos.includes(c.grupo_id || 'personal'));
       },
 
-      // Sin orden elegido, la tabla mantiene el del servidor (por fecha límite)
+      // Sin orden elegido se mantiene el del servidor (por fecha límite)
       tareasOrdenadas() {
-        const { campo, sentido } = this.orden;
-        if (!campo) {
-          return this.tareasVisibles;
-        }
-        return [...this.tareasVisibles].sort((a, b) => compararTareas(a, b, campo, sentido));
+        return this.ordenes.length
+          ? [...this.tareasVisibles].sort((a, b) => compararTareas(a, b, this.ordenes)) : this.tareasVisibles;
       },
 
       carpetaElegida() {
@@ -1307,28 +1386,42 @@ function renderizarVistaTareas() {
 
       // Cuántas tareas de otros no se están viendo
       tareasOcultas() {
-        return this.tareas.filter((t) => this.ocultaPorPreferencia(t) && this.enGrupo(t, this.filtroGrupo)
-          && (this.filtroCarpeta === 'todas' || t.carpeta_id === this.filtroCarpeta)).length;
+        return this.tareas.filter((t) => this.ocultaPorPreferencia(t) && this.enGrupos(t) && this.enCarpetas(t)).length;
       }
     },
 
     watch: {
-      filtroCarpeta(filtro) {
-        guardarFiltroCarpeta(filtro);
-        // Una tarea nueva va a la carpeta que se está viendo
-        this.nuevaTarea.carpeta_id = typeof filtro === 'number' ? filtro : null;
+      carpetasElegidas(elegidas) {
+        guardarEnNavegador(CLAVE_FILTRO_CARPETA, elegidas.join(','));
+        // Una tarea nueva va a la carpeta que se está viendo (si solo es una)
+        this.nuevaTarea.carpeta_id = typeof this.filtroCarpeta === 'number' ? this.filtroCarpeta : null;
         this.alCambiarCarpeta(this.nuevaTarea);
       },
 
-      filtroGrupo(filtro) {
-        guardarFiltroGrupo(filtro);
-        // La carpeta elegida no es de este grupo: se vuelve a «Todas»
-        if (typeof this.filtroCarpeta === 'number' && !this.carpetasVisibles.some((c) => c.id === this.filtroCarpeta)) {
-          this.filtroCarpeta = 'todas';
+      gruposElegidos(elegidos) {
+        guardarEnNavegador(CLAVE_FILTRO_GRUPO, elegidos.join(','));
+        // Las carpetas elegidas que no son de estos grupos se quitan del filtro
+        const validas = this.carpetasElegidas.filter((id) => id === 'sin' || this.carpetasVisibles.some((c) => c.id === id));
+        if (validas.length !== this.carpetasElegidas.length) {
+          this.carpetasElegidas = validas;
         }
         // Una tarea nueva es del grupo que se está viendo (si su carpeta no dice otra cosa)
         if (!this.esCarpetaDeGrupo(this.nuevaTarea.carpeta_id)) {
-          this.nuevaTarea.grupo_id = typeof filtro === 'number' ? filtro : null;
+          this.nuevaTarea.grupo_id = typeof this.filtroGrupo === 'number' ? this.filtroGrupo : null;
+        }
+      },
+
+      filtros: {
+        deep: true,
+        handler(filtros) {
+          guardarEnNavegador(CLAVE_FILTROS_TAREAS, JSON.stringify(filtros));
+        }
+      },
+
+      ordenes: {
+        deep: true,
+        handler(ordenes) {
+          guardarEnNavegador(CLAVE_ORDEN_TABLA, JSON.stringify(ordenes));
         }
       }
     },
@@ -1336,9 +1429,10 @@ function renderizarVistaTareas() {
     async mounted() {
       const [grupos] = await Promise.all([cargarGrupos(), this.recargarTareas(), this.recargarCarpetas()]);
       this.grupos = grupos;
-      // El grupo que se estaba viendo ya no está (se ha salido de él o se ha borrado)
-      if (typeof this.filtroGrupo === 'number' && !this.gruposFiltro.some((g) => g.id === this.filtroGrupo)) {
-        this.filtroGrupo = 'todos';
+      // Algún grupo de los que se estaban viendo ya no está (se ha salido de él o se ha borrado)
+      const siguen = this.gruposElegidos.filter((id) => id === 'personal' || this.gruposFiltro.some((g) => g.id === id));
+      if (siguen.length !== this.gruposElegidos.length) {
+        this.gruposElegidos = siguen;
       } else if (typeof this.filtroGrupo === 'number' && !this.esCarpetaDeGrupo(this.nuevaTarea.carpeta_id)) {
         this.nuevaTarea.grupo_id = this.filtroGrupo;
       }
@@ -1425,30 +1519,78 @@ function renderizarVistaTareas() {
         }
       },
 
-      enFiltro(tarea, filtro) {
-        if (this.ocultaPorPreferencia(tarea)) {
+      enCarpetas(tarea, elegidas = this.carpetasElegidas) {
+        return !elegidas.length || elegidas.includes(tarea.carpeta_id || 'sin');
+      },
+
+      enGrupos(tarea, elegidos = this.gruposElegidos) {
+        return !elegidos.length || elegidos.includes(tarea.grupo_id || 'personal');
+      },
+
+      alternar(lista, valor) {
+        return lista.includes(valor) ? lista.filter((x) => x !== valor) : [...lista, valor];
+      },
+
+      // Pulsar un grupo o una carpeta lo añade al filtro o lo quita; se pueden tener varios
+      alternarGrupo(id) {
+        this.gruposElegidos = this.alternar(this.gruposElegidos, id);
+      },
+
+      alternarCarpeta(id) {
+        this.carpetasElegidas = this.alternar(this.carpetasElegidas, id);
+      },
+
+      alternarFiltro(campo, valor) {
+        this.filtros[campo] = this.alternar(this.filtros[campo], valor);
+      },
+
+      limpiarFiltros() {
+        this.filtros = Object.fromEntries(FILTROS_TAREAS.map((campo) => [campo, []]));
+        this.busqueda = '';
+      },
+
+      // "Lucía y @pablo" -> ['Lucía', 'Pablo'] (una @mención, con el nombre de ese miembro)
+      personasDe(tarea) {
+        const nombres = (tarea.persona || '').split(/\s*[,;/]\s*|\s+(?:y|e)\s+/i).filter(Boolean).map((parte) => {
+          if (!parte.startsWith('@')) {
+            return parte;
+          }
+          const usuario = parte.slice(1).toLowerCase();
+          const miembro = this.grupos.flatMap((g) => g.miembros || []).find((m) => m.usuario.toLowerCase() === usuario);
+          return miembro ? miembro.nombre : parte;
+        });
+        return nombres.length ? nombres : ['Sin asignar'];
+      },
+
+      // En qué opciones de un filtro está la tarea
+      valoresFiltro(tarea, campo) {
+        if (campo === 'persona') {
+          // Con el nombre tal como sale en el filtro ("lucía" y "Lucía" son la misma)
+          const suyas = this.personasDe(tarea).map(textoBusqueda);
+          return this.nombresPersonas.filter((p) => suyas.includes(textoBusqueda(p)));
+        }
+        return [campo === 'fecha' ? tramoFecha(tarea, claveFecha(new Date())) : tarea[campo]];
+      },
+
+      pasaFiltros(tarea, excepto = '') {
+        const busqueda = textoBusqueda(this.busqueda);
+        const donde = busqueda && textoBusqueda([tarea.nombre, ...this.personasDe(tarea), this.nombreCarpeta(tarea.carpeta_id)].join(' '));
+        if (busqueda && !donde.includes(busqueda)) {
           return false;
         }
-        if (filtro === 'todas') {
-          return true;
-        }
-        return filtro === 'sin' ? !tarea.carpeta_id : tarea.carpeta_id === filtro;
+        return FILTROS_TAREAS.every((campo) => campo === excepto || !this.filtros[campo].length
+          || this.valoresFiltro(tarea, campo).some((valor) => this.filtros[campo].includes(valor)));
       },
 
-      enGrupo(tarea, filtro) {
-        if (filtro === 'todos') {
-          return true;
-        }
-        return filtro === 'personal' ? !tarea.grupo_id : tarea.grupo_id === filtro;
+      // Cuántas saldrían en una carpeta, con los grupos y los demás filtros puestos (null = en todas)
+      contarEn(id) {
+        return this.tareas.filter((t) => this.enGrupos(t) && this.enCarpetas(t, id === null ? [] : [id])
+          && !this.ocultaPorPreferencia(t) && this.pasaFiltros(t)).length;
       },
 
-      // Cuántas hay en cada carpeta, dentro del grupo elegido
-      contarEn(filtro) {
-        return this.tareas.filter((tarea) => this.enGrupo(tarea, this.filtroGrupo) && this.enFiltro(tarea, filtro)).length;
-      },
-
-      contarGrupo(filtro) {
-        return this.tareas.filter((tarea) => this.enGrupo(tarea, filtro) && this.enFiltro(tarea, 'todas')).length;
+      contarGrupo(id) {
+        return this.tareas.filter((t) => this.enGrupos(t, id === null ? [] : [id])
+          && !this.ocultaPorPreferencia(t) && this.pasaFiltros(t)).length;
       },
 
       carpetaPorId(carpetaId) {
@@ -1517,9 +1659,10 @@ function renderizarVistaTareas() {
         } catch (error) {
           this.carpetas = [];
         }
-        // La carpeta que se estaba viendo ya no existe (borrada desde otro dispositivo)
-        if (typeof this.filtroCarpeta === 'number' && !this.carpetaElegida) {
-          this.filtroCarpeta = 'todas';
+        // Alguna carpeta de las que se estaban viendo ya no existe (borrada desde otro dispositivo)
+        const siguen = this.carpetasElegidas.filter((id) => id === 'sin' || this.carpetaPorId(id));
+        if (siguen.length !== this.carpetasElegidas.length) {
+          this.carpetasElegidas = siguen;
         }
         this.nuevaTarea.carpeta_id = this.carpetaElegida ? this.carpetaElegida.id : null;
         this.alCambiarCarpeta(this.nuevaTarea);
@@ -1589,38 +1732,76 @@ function renderizarVistaTareas() {
         return grupos;
       },
 
-      // Cada clic en una cabecera: ascendente -> descendente -> sin ordenar
+      // Cada clic en una cabecera: ascendente -> descendente -> sin ordenar. Cada columna nueva se añade
+      // detrás de las que ya ordenan (desempata)
       ordenarPor(campo) {
-        if (this.orden.campo !== campo) {
-          this.orden = { campo, sentido: 'asc' };
-        } else if (this.orden.sentido === 'asc') {
-          this.orden = { campo, sentido: 'desc' };
+        const actual = this.ordenDe(campo);
+        if (!actual) {
+          this.ordenes.push({ campo, sentido: 'asc' });
+        } else if (actual.sentido === 'asc') {
+          actual.sentido = 'desc';
         } else {
-          this.orden = { campo: '', sentido: 'asc' };
+          this.quitarOrden(campo);
         }
-        guardarOrdenTabla(this.orden);
       },
 
+      ordenDe(campo) {
+        return this.ordenes.find((o) => o.campo === campo);
+      },
+
+      quitarOrden(campo) {
+        this.ordenes = this.ordenes.filter((o) => o.campo !== campo);
+      },
+
+      girarOrden(orden) {
+        orden.sentido = orden.sentido === 'asc' ? 'desc' : 'asc';
+      },
+
+      // Da más prioridad a un criterio: pasa delante del anterior
+      adelantarOrden(indice) {
+        const lista = [...this.ordenes];
+        [lista[indice - 1], lista[indice]] = [lista[indice], lista[indice - 1]];
+        this.ordenes = lista;
+      },
+
+      anadirOrden(evento) {
+        if (evento.target.value) {
+          this.ordenes.push({ campo: evento.target.value, sentido: 'asc' });
+        }
+        evento.target.value = '';
+      },
+
+      nombreCampo(campo) {
+        return CAMPOS_ORDEN.find(([c]) => c === campo)[1];
+      },
+
+      descripcionOrden(orden) {
+        return DESCRIPCION_ORDEN[orden.campo][orden.sentido === 'asc' ? 0 : 1];
+      },
+
+      // "▲", o "2▼" si hay varios criterios (el 2 es su prioridad)
       flechaOrden(campo) {
-        if (this.orden.campo !== campo) {
+        const orden = this.ordenDe(campo);
+        if (!orden) {
           return '↕';
         }
-        return this.orden.sentido === 'asc' ? '▲' : '▼';
+        return (this.ordenes.length > 1 ? this.ordenes.indexOf(orden) + 1 : '') + (orden.sentido === 'asc' ? '▲' : '▼');
       },
 
       ariaOrden(campo) {
-        if (this.orden.campo !== campo) {
+        const orden = this.ordenDe(campo);
+        if (!orden) {
           return 'none';
         }
-        return this.orden.sentido === 'asc' ? 'ascending' : 'descending';
+        return orden.sentido === 'asc' ? 'ascending' : 'descending';
       },
 
       tituloOrden(campo) {
-        const siguiente = this.orden.campo !== campo ? 'asc' : (this.orden.sentido === 'asc' ? 'desc' : '');
-        if (!siguiente) {
-          return 'Quitar orden';
+        const orden = this.ordenDe(campo);
+        if (orden && orden.sentido === 'desc') {
+          return 'Quitar este orden';
         }
-        return `Ordenar: ${DESCRIPCION_ORDEN[campo][siguiente === 'asc' ? 0 : 1]}`;
+        return `${this.ordenes.length && !orden ? 'Ordenar también' : 'Ordenar'}: ${DESCRIPCION_ORDEN[campo][orden ? 1 : 0]}`;
       },
 
       // "👋 Se lo he dicho a Lucía por el bot" (o por qué no se ha podido), unos segundos
@@ -1632,6 +1813,17 @@ function renderizarVistaTareas() {
         this.avisoOk = aviso.frase;
         clearTimeout(this.temporizadorAviso);
         this.temporizadorAviso = setTimeout(() => { this.avisoOk = ''; }, 6000);
+      },
+
+      // Una tarea recién creada que los filtros esconden: que no parezca que no se ha guardado
+      avisarSiNoSeVe(tarea) {
+        if (this.tareasVisibles.some((t) => t.id === tarea.id)) {
+          return;
+        }
+        const aviso = `«${tarea.nombre}» se ha guardado, pero no la ves por los filtros que tienes puestos.`;
+        this.avisoOk = tarea.aviso ? `${tarea.aviso.frase} · ${aviso}` : aviso;
+        clearTimeout(this.temporizadorAviso);
+        this.temporizadorAviso = setTimeout(() => { this.avisoOk = ''; }, 8000);
       },
 
       async recargarTareas() {
@@ -1755,6 +1947,7 @@ function renderizarVistaTareas() {
 
           this.tareas.push(tareaCreada);
           this.avisarEncargado(tareaCreada);
+          this.avisarSiNoSeVe(tareaCreada);
           this.nuevaTarea = {
             nombre: '', importancia: '', fecha_limite: '', hora_limite: '', persona: '', visible_para: [],
             grupo_id: typeof this.filtroGrupo === 'number' ? this.filtroGrupo : null,
