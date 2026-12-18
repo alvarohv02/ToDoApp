@@ -2886,7 +2886,8 @@ tbody tr:last-child td {
     .column-list {
         flex: 1;
         overflow-y: auto;
-        overscroll-behavior: contain;
+        /* al llegar al final de la columna sigue bajando la página: si no, parece que no hay más tareas */
+        overscroll-behavior: auto;
         /* sitio para la sombra de las tarjetas y para que no se corten al pasar el ratón */
         margin: -0.3rem -0.4rem;
         padding: 0.3rem 0.4rem;
